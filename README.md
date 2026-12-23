@@ -26,7 +26,7 @@ go build -o bin/am ./cmd/am
 ./bin/am playlists
 ```
 
-Linux uses `parec` from `pulseaudio-utils` with PulseAudio or PipeWire's PulseAudio server. The player prefers its own marked stream when `pactl` can find it, then falls back to the output mix. Only output monitors are selected. Use `--spectrum-mix` for the full mix or `--no-spectrum` to disable capture. No audio is saved. The offline demo sends a generated test signal through the same Go analyser. Use `n` and `p` to cycle covers, space to pause, and `q` to exit.
+Linux uses `parec` from `pulseaudio-utils` with PulseAudio or PipeWire's PulseAudio server. The player prefers its own marked stream when `pactl` can find it, then falls back to the output mix. Only output monitors are selected. Use `--spectrum-mix` for the full mix or `--no-spectrum` to disable capture. No audio is saved. The offline demo sends a generated test signal through the same Go analyser. Use `1`–`7` to switch styles, `n` and `p` to cycle covers, space to pause, and `q` to exit.
 
 The web player can accept a partially loaded initial queue after MusicKit confirms the request and playback advances. A rejected skip keeps the controls usable. Pressing `p` on the first song of a multi-song queue restarts the song. If the terminal disconnects during normal playback, the page attempts to pause after 12 seconds without a status poll.
 
@@ -156,12 +156,37 @@ browser boot: process 3.8s, page target 100ms, MusicKit 5.4s, queue 2.2s, first 
 | `a` | Toggle queue |
 | `/` | Search and add to queue |
 | `y` | Show or hide lyrics |
-| `v` or `F8` | Toggle spectrum |
+| `v` or `F8` | Hide or show the spectrum |
+| `1`–`7` | Select a visualizer and show it |
+| `,` / `.` | Previous / next visualizer |
 | `g` | Open or close the rhythm game |
 | `[` / `]` | Page through untimed lyrics |
 | `?` | Show keys |
 | `esc` | Close an overlay, then quit |
 | `q` | Quit |
+
+## Live spectrum
+
+Press a number during playback or in `./bin/am spectrum-demo`. The header shows the active style. Use `,` and `.` to cycle in either direction. Shift+V also advances one style. The selection stays in effect for the current session, including after a track change or a round of the rhythm game.
+
+| Key | Style | What it shows |
+| --- | --- | --- |
+| 1 | Bars | Frequency bars from bass on the left to treble on the right |
+| 2 | Wings | Bass in the centre with treble spreading to both edges |
+| 3 | Mirror | Energy expanding above and below a horizontal axis |
+| 4 | Peaks | Segmented meters with a brief peak hold and falling markers |
+| 5 | Trace | A continuous line across the frequency bands |
+| 6 | Waterfall | Recent energy with bass at the bottom and the newest samples at the right |
+| 7 | Scope | A short waveform from the actual audio samples |
+
+All seven styles follow the cover palette. Playback uses the existing Linux or Windows output monitor. If capture stops, the display clears. The offline demo works without an audio device.
+
+Bars is the default. Set the initial style by name or number for a single run.
+
+```sh
+./bin/am playlists --spectrum-style waterfall
+./bin/am spectrum-demo --spectrum-style 7
+```
 
 ## Rhythm game
 
@@ -211,7 +236,7 @@ The key is the only part that costs money, and the default model is the cheapest
 
 ```
 ╭────────────────────────────────────────────────────────────╮
-│  ♫ Apple Music                      1/2   ◖━━━━━━━━○ 100%  │
+│  ♫ Apple Music   1 Bars             1/2   ◖━━━━━━━━○ 100%  │
 │                                                            │
 │  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    Varnajaalam                       │
 │  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    Vishnu Vijay +3                   │

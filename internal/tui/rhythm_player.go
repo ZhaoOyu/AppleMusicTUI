@@ -48,6 +48,7 @@ func (m *playerModel) rhythmStatus(previous player.Status, now time.Time) {
 func (m playerModel) openRhythm() (tea.Model, tea.Cmd) {
 	// One sampler owns the monitor at a time, even across rapid g/esc.
 	m.spectrumEpoch++
+	m.resetSpectrum()
 	m.game = newRhythm(m.currentTrack().Label(), 0, time.Now())
 	return m, tea.Batch(tea.ClearScreen, rhythmFrame(m.spectrumEpoch))
 }

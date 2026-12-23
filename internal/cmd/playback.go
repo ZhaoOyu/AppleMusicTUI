@@ -137,13 +137,14 @@ func playSongs(ctx context.Context, session *auth.Session, songs []apple.Song, o
 			Start: func(ctx context.Context) (player.Engine, error) {
 				return startEngine(ctx, tracks, startIndex, full, true)
 			},
-			Search:      searchQueue(session, full),
-			Lyrics:      lyricsQueue(session),
-			Extend:      extend,
-			Tracks:      tracks,
-			StopAfter:   opts.stopAfter,
-			NoSpectrum:  flagNoSpectrum,
-			SpectrumMix: flagSpectrumMix,
+			Search:        searchQueue(session, full),
+			Lyrics:        lyricsQueue(session),
+			Extend:        extend,
+			Tracks:        tracks,
+			StopAfter:     opts.stopAfter,
+			NoSpectrum:    flagNoSpectrum,
+			SpectrumMix:   flagSpectrumMix,
+			SpectrumStyle: flagSpectrumStyle,
 		})
 	}
 

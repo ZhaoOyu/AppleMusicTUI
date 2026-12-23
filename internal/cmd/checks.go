@@ -19,7 +19,7 @@ import (
 func addChecks(root *cobra.Command) {
 	root.AddCommand(
 		&cobra.Command{Use: "spectrum-demo", Short: "Preview the spectrum offline with a test signal", Args: cobra.NoArgs,
-			RunE: func(cmd *cobra.Command, args []string) error { return tui.SpectrumDemo() }},
+			RunE: func(cmd *cobra.Command, args []string) error { return tui.SpectrumDemo(flagSpectrumStyle) }},
 		&cobra.Command{Use: "spectrum-check", Short: "Test audio output capture", Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				detail, err := probeSpectrum(cmd.Context())

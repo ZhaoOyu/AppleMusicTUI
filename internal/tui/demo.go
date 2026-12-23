@@ -15,7 +15,7 @@ import (
 
 // SpectrumDemo exercises the same analyser, artwork and layout as playback.
 // The generated signal stays in memory and never goes to an audio device.
-func SpectrumDemo() error {
+func SpectrumDemo(style SpectrumStyle) error {
 	d := demo{fft: visualizer.NewSpectrum(48000)}
 	d.card = playerModel{
 		tracks: []player.Track{
@@ -23,7 +23,7 @@ func SpectrumDemo() error {
 			{Title: "Tidal Glass", Artist: "North Channel", Album: "Spectrum Demo"},
 			{Title: "Violet Sky", Artist: "Lunar Drift", Album: "Spectrum Demo"},
 		},
-		showSpectrum: true, width: 90, height: 24,
+		showSpectrum: true, style: style, width: 90, height: 24,
 	}
 	d.change(0)
 	_, err := tea.NewProgram(d, tea.WithAltScreen()).Run()
@@ -75,9 +75,13 @@ func (d demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			d.card.status.Paused = !d.card.status.Paused
 		case "v", "f8":
 			d.card.showSpectrum = !d.card.showSpectrum
+		default:
+			if !msg.Paste && d.card.chooseSpectrum(msg.String()) {
+				d.card.showSpectrum = true
+			}
 		}
 	case spectrumTick:
-		if !d.card.status.Paused {
+		if !d.card.status.Paused && d.card.showSpectrum {
 			var samples [48000 * spectrumInterval / time.Second]float64
 			for i := range samples {
 				t := float64(d.offset+i) / 48000
@@ -88,7 +92,7 @@ func (d demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			d.offset += len(samples)
 			d.fft.Push(samples[:])
-			d.card.bands = d.fft.Levels()
+			d.card.updateSpectrum(append([]float64(nil), d.fft.Levels()...), d.fft)
 		}
 		return d, sampleSpectrum(0)
 	}
@@ -101,8 +105,24 @@ func (d demo) View() string {
 	if width < spectrumMinContent || c.height < 14 {
 		return "Enlarge terminal · q quit"
 	}
-	lines := []string{headerStyle.Render(fmt.Sprintf("♫ Spectrum Demo    %d/%d", c.index()+1, len(c.tracks))), ""}
+	mark := headerStyle.Render("♫ Spectrum Demo")
+	label := c.style.label()
+	if !c.showSpectrum {
+		label = "Hidden"
+	} else if c.status.Paused {
+		label += " · Paused"
+	}
+	right := c.accentStyle().Bold(true).Render(label)
+	header, ok := spread(mark, helpStyle.Render(fmt.Sprintf("%d/%d", c.index()+1, len(c.tracks))), right, width)
+	if !ok {
+		header, _ = spread(headerStyle.Render("♫ Demo"), "", right, width)
+	}
+	lines := []string{header, ""}
 	lines = append(lines, c.bodyLines(width, layout{cover: c.height >= 18})...)
-	lines = append(lines, "", helpStyle.Render("n/p cover   space pause   v bars   q quit"))
+	keys := "1-7 style   ,/. cycle   v hide   n/p cover   space pause   q quit"
+	if width < cellWidth(keys) {
+		keys = "1-7 style  ,/. cycle  v hide  q"
+	}
+	lines = append(lines, "", helpStyle.Render(keys))
 	return c.centre(c.frame(lines, width))
 }
