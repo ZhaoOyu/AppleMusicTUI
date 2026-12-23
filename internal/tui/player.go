@@ -1799,18 +1799,16 @@ func (m playerModel) bandAt(column, width int) float64 {
 	return bands[low]*(1-weight) + bands[high]*weight
 }
 
-// progressLine puts the transport control where the eye already is: the state
-// at the left, then the elapsed time, the bar, and the total.
+// The icon shows what pressing space will do.
 func (m playerModel) progressLine(content int) string {
 	duration := m.duration(m.currentTrack())
 
-	icon, style := "▶", m.accentStyle()
+	icon, style := "⏸", m.accentStyle()
 	switch {
 	case m.engine == nil:
-		// Nothing to press yet, and a filled play arrow would say otherwise.
 		icon, style = "◌", dimStyle
 	case m.status.Paused:
-		icon = "⏸"
+		icon = "▶"
 	}
 
 	position := m.playheadAt(time.Now()).Seconds()

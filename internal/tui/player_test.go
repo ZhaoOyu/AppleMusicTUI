@@ -936,8 +936,12 @@ func TestTheInterfaceWaitsForTheEngineOnScreen(t *testing.T) {
 	if notice := loaded.noticeLine(72); notice != "" {
 		t.Errorf("noticeLine = %q, want nothing once the engine is up", notice)
 	}
+	if !strings.Contains(loaded.View(), "⏸") {
+		t.Error("expected the pause action during playback")
+	}
+	loaded.status.Paused = true
 	if !strings.Contains(loaded.View(), "▶") {
-		t.Error("expected the transport glyph back once the engine is up")
+		t.Error("expected the play action while paused")
 	}
 }
 

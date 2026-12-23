@@ -214,7 +214,7 @@ The key is the only part that costs money, and the default model is the cheapest
 │  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                      │
 │  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                      │
 │                                                            │
-│  ▶  00:23  ━━━━━━●───────────────────────────────── 03:23  │
+│  ⏸  00:23  ━━━━━━●───────────────────────────────── 03:23  │
 │                                                            │
 │  Up next  ›  Track 2 — Artist                              │
 │                                                            │
