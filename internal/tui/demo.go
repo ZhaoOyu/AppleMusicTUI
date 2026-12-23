@@ -5,7 +5,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -26,7 +25,7 @@ func SpectrumDemo(style SpectrumStyle) error {
 		showSpectrum: true, style: style, width: 90, height: 24,
 	}
 	d.change(0)
-	_, err := tea.NewProgram(d, tea.WithAltScreen()).Run()
+	_, err := tea.NewProgram(d, tea.WithAltScreen(), tea.WithFPS(animationFPS)).Run()
 	return err
 }
 
@@ -57,12 +56,12 @@ func (d *demo) change(delta int) {
 	d.card = next.(playerModel)
 }
 
-func (d demo) Init() tea.Cmd { return sampleSpectrum(0) }
+func (d demo) Init() tea.Cmd { return d.card.nextFrame(spectrumTick(0)) }
 
 func (d demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		d.card.width, d.card.height = msg.Width, msg.Height
+		d.card.resize(msg)
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "q", "ctrl+c", "esc":
@@ -82,7 +81,7 @@ func (d demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case spectrumTick:
 		if !d.card.status.Paused && d.card.showSpectrum {
-			var samples [48000 * spectrumInterval / time.Second]float64
+			var samples [48000 / animationFPS]float64
 			for i := range samples {
 				t := float64(d.offset+i) / 48000
 				for j, f := range [...]float64{72, 175, 350, 750, 1550, 3000, 7100, 11000} {
@@ -94,7 +93,7 @@ func (d demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			d.fft.Push(samples[:])
 			d.card.updateSpectrum(append([]float64(nil), d.fft.Levels()...), d.fft)
 		}
-		return d, sampleSpectrum(0)
+		return d, d.card.nextFrame(spectrumTick(0))
 	}
 	return d, nil
 }

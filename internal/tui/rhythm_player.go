@@ -11,10 +11,6 @@ import (
 
 type rhythmTick uint
 
-func rhythmFrame(epoch uint) tea.Cmd {
-	return tea.Tick(25*time.Millisecond, func(time.Time) tea.Msg { return rhythmTick(epoch) })
-}
-
 func (m playerModel) rhythmFits() bool { return m.width >= 42 && m.height >= 16 }
 
 func (m playerModel) rhythmFrozen() bool {
@@ -50,7 +46,7 @@ func (m playerModel) openRhythm() (tea.Model, tea.Cmd) {
 	m.spectrumEpoch++
 	m.resetSpectrum()
 	m.game = newRhythm(m.currentTrack().Label(), 0, time.Now())
-	return m, tea.Batch(tea.ClearScreen, rhythmFrame(m.spectrumEpoch))
+	return m, tea.Batch(tea.ClearScreen, m.nextFrame(rhythmTick(m.spectrumEpoch)))
 }
 
 func (m playerModel) rhythmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -64,7 +60,7 @@ func (m playerModel) rhythmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.game = nil
 		m.spectrumEpoch++
 		if m.showSpectrum && m.monitor != nil {
-			return m, tea.Batch(tea.ClearScreen, sampleSpectrum(m.spectrumEpoch))
+			return m, tea.Batch(tea.ClearScreen, m.nextFrame(spectrumTick(m.spectrumEpoch)))
 		}
 		return m, tea.ClearScreen
 	case "ctrl+c":
@@ -81,6 +77,7 @@ func (m playerModel) rhythmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if key == " " && g.period > 0 && !g.done() {
 			g.advance(time.Now(), m.rhythmFrozen())
 			m.status.Paused = !m.status.Paused
+			g.syncClick(m.rhythmFrozen())
 		}
 	default:
 		if !m.rhythmFrozen() && !msg.Paste {

@@ -179,7 +179,7 @@ Press a number during playback or in `./bin/am spectrum-demo`. The header shows 
 | 6 | Waterfall | Recent energy with bass at the bottom and the newest samples at the right |
 | 7 | Scope | A short waveform from the actual audio samples |
 
-All seven styles follow the cover palette. Playback uses the existing Linux or Windows output monitor. If capture stops, the display clears. The offline demo works without an audio device.
+All seven styles follow the cover palette. The spectrum and rhythm game target 60 FPS. Actual frame rates depend on the terminal and how often the audio device supplies fresh samples. Playback uses the existing Linux or Windows output monitor. If capture stops, the display clears. The offline demo works without an audio device.
 
 Bars is the default. Set the initial style by name or number for a single run.
 
@@ -201,6 +201,8 @@ Space pauses or resumes playback and the game together. Press `r` to replay the 
 For offline practice, run `./bin/am rhythm --bpm 120` and press Enter. Choose 60–200 BPM. The metronome uses `paplay` when available and falls back to visual beats. Use `--silent` to play quietly. Practice needs no login. The game needs a terminal at least 42 columns by 16 rows.
 
 ## Lyrics
+
+Synced lyrics follow the local playback clock every 100 ms. The player still checks the backend every 500 ms.
 
 Press `y` to open the lyrics panel. The current line follows the playhead and upcoming lines are grey. The player first requests the song's catalogue lyrics from Apple. If Apple has no lyrics or the request fails, the player checks `$XDG_DATA_HOME/am/lyrics` (default `~/.local/share/am/lyrics`) for `Artist - Title.lrc` or `Artist - Title.txt`. Set `AMQ_LYRICS_DIR` to choose a different directory.
 

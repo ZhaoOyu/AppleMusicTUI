@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/kuzhienterprises/AppleMusicTUI/internal/visualizer"
 )
@@ -54,10 +55,19 @@ func (m *playerModel) chooseSpectrum(key string) bool {
 	return true
 }
 
+// Preserve the time span of the waterfall and the peak decay when the
+// animation frame rate changes.
+const (
+	waterfallColumn = 40 * time.Millisecond
+	historyFrames   = int(maxContentWidth*waterfallColumn/frameInterval) + 1
+	peakHold        = 160 * time.Millisecond
+	peakFall        = 480 * time.Millisecond
+)
+
 // Only FFT levels are kept in the history. Its newest column is on the
 // right. A redraw or style change never moves the history forward.
 type spectrumHistory struct {
-	frames [maxContentWidth][]float64
+	frames [historyFrames][]float64
 	head   int
 }
 
@@ -95,21 +105,48 @@ func (m playerModel) frameAgo(age int) []float64 {
 	return h.frames[(h.head+len(h.frames)-age)%len(h.frames)]
 }
 
-// Hold peaks for four frames, then let them fall over the next twelve.
+// The peak stays up for a short hold before falling at a constant rate.
 func (m playerModel) peakLevels() []float64 {
 	held := append([]float64(nil), m.bands...)
-	for age := 1; age < 16; age++ {
+	for age := 1; time.Duration(age)*frameInterval < peakHold+peakFall; age++ {
 		levels := m.frameAgo(age)
 		if len(levels) != len(held) {
 			break
 		}
-		decay := float64(max(0, age-4)) / 12
+		decay := float64(max(0, time.Duration(age)*frameInterval-peakHold)) / float64(peakFall)
 		for i, level := range levels {
 			held[i] = max(held[i], level-decay)
 		}
 	}
 	return held
 }
+
+// The mirror grows in eighths of a row on either side of its centre.
+// Invert a lower block for upper fractions that lack a Unicode glyph.
+func mirrorCell(extent, y, height int) (glyph rune, reverse bool) {
+	distance := 2*y + 1 - height // signed half-rows from the centre
+	if distance == 0 {
+		return [...]rune{0, '─', '━', '▬', '█'}[min(4, extent)], false
+	}
+	fill := extent - (max(distance, -distance)-1)*4
+	switch {
+	case fill <= 0:
+		return 0, false
+	case fill >= 8:
+		return '█', false
+	case distance < 0:
+		return spectrumBlocks[fill-1], false
+	case fill == 1:
+		return '▔', false
+	case fill == 4:
+		return '▀', false
+	default:
+		return spectrumBlocks[7-fill], true
+	}
+}
+
+// Locate a peak within a cell, from the bottom to the top.
+var peakMarks = [...]rune{'▁', '⠤', '━', '⠒', '▔'}
 
 func (m playerModel) spectrumGrid(width, height, stride int) []string {
 	if width <= 0 || height <= 0 {
@@ -150,30 +187,23 @@ func (m playerModel) spectrumGrid(width, height, stride int) []string {
 		filled := clampInt(int(level*float64(steps)+.5), 0, steps)
 		peak := 0
 		if held != nil {
-			peak = int(bandAt(held, x/stride, columns)*float64(height) + .5)
+			peak = int(bandAt(held, x/stride, columns)*float64(height*len(peakMarks)) + .5)
 		}
 		for y := range rows {
 			var glyph rune
+			var reverse bool
 			switch m.style {
 			case mirror:
-				// Half-blocks above and below the midline give odd and even
-				// row counts the same vertical symmetry.
-				extent := int(level*float64(height) + .5)
-				top, bottom := 2*y, 2*y+1
-				mask := 0
-				if top >= height-extent && top < height+extent {
-					mask |= 1
-				}
-				if bottom >= height-extent && bottom < height+extent {
-					mask |= 2
-				}
-				glyph = [...]rune{0, '▀', '▄', '█'}[mask]
+				glyph, reverse = mirrorCell((filled+1)/2, y, height)
 			case peaks:
+				mark := peak - (height-1-y)*len(peakMarks)
 				switch {
-				case height-y == peak:
-					glyph = '━'
-				case height-y <= int(level*float64(height)+.5):
+				case mark > 0 && mark <= len(peakMarks):
+					glyph = peakMarks[mark-1]
+				case filled > (height-1-y)*8+4:
 					glyph = '▪'
+				case filled > (height-1-y)*8:
+					glyph = '·'
 				}
 			default:
 				cell := clampInt(filled-(height-1-y)*len(spectrumBlocks), 0, len(spectrumBlocks))
@@ -183,6 +213,8 @@ func (m playerModel) spectrumGrid(width, height, stride int) []string {
 			}
 			if glyph == 0 {
 				rows[y].WriteByte(' ')
+			} else if reverse {
+				rows[y].WriteString(style.Reverse(true).Render(string(glyph)))
 			} else {
 				rows[y].WriteString(style.Render(string(glyph)))
 			}
@@ -199,7 +231,7 @@ func spectrumStrings(rows []strings.Builder) []string {
 	return lines
 }
 
-// Each column represents a 40 ms FFT frame. Pool adjacent frequency bands
+// Sample the rolling history every 40 ms. Pool adjacent frequency bands
 // into a row, bass at the bottom. Density remains readable without colour.
 func (m playerModel) waterfallLines(width, height int) []string {
 	rows := make([]strings.Builder, height)
@@ -208,7 +240,8 @@ func (m playerModel) waterfallLines(width, height int) []string {
 		shades[i] = m.columnStyle(i-1, len(shades)-2).Render(shades[i])
 	}
 	for x := 0; x < width; x++ {
-		levels := m.frameAgo(width - 1 - x)
+		age := time.Duration(width-1-x) * waterfallColumn
+		levels := m.frameAgo(int((age + frameInterval/2) / frameInterval))
 		for y := range rows {
 			start := (height - 1 - y) * len(levels) / height
 			end := (height - y) * len(levels) / height

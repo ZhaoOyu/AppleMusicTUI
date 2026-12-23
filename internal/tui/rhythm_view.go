@@ -136,27 +136,36 @@ func (m playerModel) rhythmView() string {
 	return m.centre(m.frame(lines, width))
 }
 
-// The same time-to-hit drives the chart and judgement. Four beats are
-// visible, regardless of the terminal's height or the selected tempo.
+// Position a tile in eighths of a character row. The letter stays in the
+// nearest row while the bars on either side move between adjacent rows.
+// Reserve the pad itself for the existing perfect-hit window.
+func notePosition(until, period time.Duration, rows int) int {
+	if until <= perfectWindow {
+		return rows * 8
+	}
+	lead := countIn * period
+	return int((lead - until) * time.Duration((rows-1)*8) / (lead - perfectWindow))
+}
+
 func (m playerModel) laneRow(width, rows, row int) string {
 	g := m.game
 	laneWidth := min(13, (width-1)/4)
 	var out strings.Builder
 	out.WriteString(strings.Repeat(" ", (width-4*laneWidth-1)/2))
-	var note byte
+	// Neighbouring tiles can occupy parts of the same row on a small screen.
+	var offsets [len(rhythmKeys)]int
+	for i := range offsets {
+		offsets[i] = 8
+	}
 	if g.period > 0 && !g.done() && !m.rhythmFrozen() {
 		for i := g.judged(); i < roundNotes; i++ {
 			until := g.due - g.elapsed + time.Duration(i-g.judged())*g.period
 			if until > countIn*g.period {
 				break
 			}
-			distance := 0
-			if until > perfectWindow {
-				distance = max(1, int((until*time.Duration(rows)+2*g.period)/(countIn*g.period)))
-			}
-			if row == rows-distance {
-				note = g.chart[i]
-				break
+			offset := notePosition(until, g.period, rows) - row*8
+			if offset > -8 && offset < 8 {
+				offsets[strings.IndexByte(rhythmKeys, g.chart[i])] = offset
 			}
 		}
 	}
@@ -172,13 +181,25 @@ func (m playerModel) laneRow(width, rows, row int) string {
 			}
 			text = style.Render(centreIn("─[ "+key+" ]─", laneWidth-1))
 		}
-		if rhythmKeys[i] == note {
-			symbol := " ▰ " + key + " ▰ "
+		if offset := offsets[i]; offset < 8 {
 			if row == rows {
-				symbol = "▶ " + key + " ◀"
+				text = centreIn("▶ "+key+" ◀", laneWidth-1)
+				text = style.Reverse(true).Render(text)
+			} else {
+				part := style
+				fill := 8 - offset
+				if offset < 0 {
+					// Invert a lower block to draw the top of the next cell.
+					part = part.Reverse(true)
+					fill = -offset
+				}
+				edge := part.Render(strings.Repeat(string(spectrumBlocks[fill-1]), 2))
+				label := "   "
+				if offset >= -4 && offset < 4 {
+					label = style.Reverse(true).Render(" " + key + " ")
+				}
+				text = strings.Repeat(" ", (laneWidth-8)/2) + edge + label + edge
 			}
-			pad := (laneWidth - 1 - cellWidth(symbol)) / 2
-			text = strings.Repeat(" ", pad) + style.Reverse(true).Render(symbol)
 		}
 		out.WriteString(dimStyle.Render(rail))
 		out.WriteString(padRight(text, laneWidth-1))

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"math"
 	"os/exec"
+	"sync/atomic"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -21,16 +22,50 @@ func RhythmPractice(ctx context.Context, bpm int, silent bool) error {
 		}
 	}
 	m := playerModel{game: g, width: 80, height: 24}
-	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
+	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithFPS(animationFPS), tea.WithContext(ctx)).Run()
 	return err
 }
 
 // Send short PCM chunks to one optional paplay process. A slow or missing
 // audio device must never hold up keypresses or play a backlog of old beats.
 type metronome struct {
-	chunks chan []byte
+	run    atomic.Pointer[clickRun]
 	done   chan struct{}
 	cancel context.CancelFunc
+}
+
+// The UI publishes a new clock on start or resume. Only the audio writer
+// advances from, so even a blocked terminal cannot interrupt the beat.
+type clickRun struct {
+	start        time.Time
+	from, period time.Duration
+}
+
+func (g *rhythmGame) syncClick(frozen bool) {
+	if g.click == nil {
+		return
+	}
+	if frozen || g.period == 0 {
+		g.click.run.Store(nil)
+		return
+	}
+	from := g.roundTime()
+	g.click.run.Store(&clickRun{start: g.last.Add(-from), from: from, period: g.period})
+}
+
+func (r *clickRun) samples(now time.Time) []byte {
+	// Allow a final early hit to ring out on the results screen.
+	end := (countIn+roundNotes-1)*r.period + clickLength
+	to := min(now.Sub(r.start), end)
+	if to <= r.from {
+		return nil
+	}
+	from := r.from
+	r.from = to
+	if to-from > 100*time.Millisecond {
+		return nil // Drop stale audio after a slow device write.
+	}
+	return clickPCM(from, to-from, r.period)
 }
 
 func openMetronome(parent context.Context) *metronome {
@@ -47,7 +82,7 @@ func openMetronome(parent context.Context) *metronome {
 		cancel()
 		return nil
 	}
-	c := &metronome{make(chan []byte, 2), make(chan struct{}), cancel}
+	c := &metronome{done: make(chan struct{}), cancel: cancel}
 	go func() {
 		defer close(c.done)
 		defer cancel()
@@ -55,11 +90,21 @@ func openMetronome(parent context.Context) *metronome {
 	}()
 	go func() {
 		defer in.Close()
+		tick := time.NewTicker(frameInterval)
+		defer tick.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case chunk := <-c.chunks:
+			case <-tick.C:
+				run := c.run.Load()
+				if run == nil {
+					continue
+				}
+				chunk := run.samples(time.Now())
+				if len(chunk) == 0 {
+					continue
+				}
 				if _, err := in.Write(chunk); err != nil {
 					cancel()
 					return
@@ -84,16 +129,6 @@ func (c *metronome) active() bool {
 		return false
 	default:
 		return true
-	}
-}
-
-func (c *metronome) play(from, dt, period time.Duration) {
-	if !c.active() || dt > 100*time.Millisecond {
-		return
-	}
-	select {
-	case c.chunks <- clickPCM(from, dt, period):
-	default:
 	}
 }
 

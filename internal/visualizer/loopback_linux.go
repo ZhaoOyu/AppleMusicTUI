@@ -21,8 +21,11 @@ type pulseTarget struct {
 }
 
 func (t pulseTarget) args() []string {
-	args := []string{"--raw", "--format=s16le", "--channels=1", "--rate=48000",
-		"--latency-msec=48", "--process-time-msec=16", "--client-name=am",
+	// Request one frame of mono s16le at a time, in bytes to avoid
+	// rounding the frame interval to a whole number of milliseconds.
+	frameBytes := strconv.Itoa(2 * pulseRate / FrameRate)
+	args := []string{"--raw", "--format=s16le", "--channels=1", "--rate=" + strconv.Itoa(pulseRate),
+		"--latency=" + frameBytes, "--process-time=" + frameBytes, "--client-name=am",
 		"--stream-name=Apple Music Spectrum", "--device=" + t.device}
 	if t.stream != "" {
 		args = append(args, "--monitor-stream="+t.stream)

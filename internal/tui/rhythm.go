@@ -74,6 +74,7 @@ func (g *rhythmGame) start(source string, period time.Duration) {
 	g.source, g.period, g.due = source, period, g.elapsed+countIn*period
 	g.perfect, g.good, g.missed, g.combo, g.best = 0, 0, 0, 0, 0
 	g.feedback, g.taps, g.correction = "", nil, 0
+	g.syncClick(false)
 }
 
 func (g *rhythmGame) roundTime() time.Duration {
@@ -87,14 +88,6 @@ func (g *rhythmGame) advance(now time.Time, frozen bool) {
 	g.last = now
 	if frozen || dt <= 0 {
 		return
-	}
-	if g.click != nil && g.period > 0 {
-		// A hit may be early. Let the last click finish on the results screen.
-		from := g.roundTime()
-		end := (countIn+roundNotes-1)*g.period + clickLength
-		if from < end {
-			g.click.play(from, min(dt, end-from), g.period)
-		}
 	}
 	g.elapsed += dt
 	for g.period > 0 && !g.done() && g.elapsed > g.due+hitWindow {

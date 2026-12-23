@@ -15,7 +15,7 @@ import (
 
 const (
 	// frameInterval is how often the capture loop produces a frame.
-	frameInterval = 40 * time.Millisecond
+	frameInterval = time.Second / FrameRate
 
 	// bufferDuration is the requested loopback buffer, in 100 ns units.
 	bufferDuration = wca.REFERENCE_TIME(100 * 10000)
@@ -126,7 +126,7 @@ func (l *loopback) run(setup chan<- error) {
 	// stale analysis window would leave the bars frozen mid-song forever.
 	// Feeding a tick's worth of silence keeps the window moving so the bars
 	// fall as they should.
-	silence := make([]float64, sampleRate*int(frameInterval/time.Millisecond)/1000)
+	silence := make([]float64, sampleRate/FrameRate)
 
 	samples := make([]float64, 0, 8192)
 	ticker := time.NewTicker(frameInterval)

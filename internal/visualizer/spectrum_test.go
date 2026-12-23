@@ -63,9 +63,9 @@ func TestSpectrumFallsToSilence(t *testing.T) {
 		t.Fatal("expected the tone to register before decaying")
 	}
 
-	// Roughly a second of silence, in 40 ms frames like the capture loop.
-	for frame := 0; frame < 25; frame++ {
-		analysis.Push(make([]float64, 1920))
+	// One second of silence at the capture frame rate.
+	for frame := 0; frame < FrameRate; frame++ {
+		analysis.Push(make([]float64, 48000/FrameRate))
 		analysis.Levels()
 	}
 
@@ -117,5 +117,22 @@ func TestFFTMatchesDirectTransform(t *testing.T) {
 		if math.Abs(re[k]-real(want[k])) > 1e-9 || math.Abs(im[k]-imag(want[k])) > 1e-9 {
 			t.Fatalf("bin %d: got (%v,%v), want (%v,%v)", k, re[k], im[k], real(want[k]), imag(want[k]))
 		}
+	}
+}
+
+func TestSmoothingUsesAudioTime(t *testing.T) {
+	// Begin with the same energy and feed 200 ms of silence in two
+	// different chunk sizes. Release should take the same wall time.
+	decay := func(fps int) float64 {
+		s := NewSpectrum(48000)
+		s.levels[0] = 1
+		for i := 0; i < fps/5; i++ {
+			s.Push(make([]float64, 48000/fps))
+			s.Levels()
+		}
+		return s.levels[0]
+	}
+	if math.Abs(decay(25)-decay(FrameRate)) > 1e-8 {
+		t.Fatal("frame rate changed the spectrum decay time")
 	}
 }

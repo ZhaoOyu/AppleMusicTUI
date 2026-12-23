@@ -20,15 +20,11 @@ import (
 )
 
 const (
-	// spectrumInterval paces the bars. 40 ms is about 25 frames a second:
-	// smooth for a spectrum, cheap for a terminal.
-	spectrumInterval = 40 * time.Millisecond
-
-	// statusInterval paces the line that says what the player is doing. It
-	// needs a clock of its own, because the spectrum's tick stops when the
-	// spectrum is hidden and the pulse has to keep moving while the engine
-	// boots — which is exactly when there is nothing else to look at.
+	animationFPS   = visualizer.FrameRate
+	frameInterval  = time.Second / animationFPS
+	lyricInterval  = time.Second / 10
 	statusInterval = 300 * time.Millisecond
+	pollInterval   = 500 * time.Millisecond
 
 	// Frame geometry. contentWidth is the space inside the port, so the
 	// finished frame is contentWidth + 4 (padding) + 2 (border) wide. The
@@ -165,7 +161,7 @@ type (
 	}
 
 	// pulseMsg advances the animation on the status line.
-	pulseMsg struct{}
+	pulseMsg struct{ at time.Time }
 )
 
 // searchState is the add-to-queue panel. It is what makes the player usable on
@@ -186,15 +182,16 @@ type searchState struct {
 }
 
 type playerModel struct {
-	engine  player.Engine
-	tracks  []player.Track
-	status  player.Status
-	monitor visualizer.Monitor
-	bands   []float64
-	wave    []float64
-	style   SpectrumStyle
-	history *spectrumHistory
-	game    *rhythmGame
+	engine   player.Engine
+	tracks   []player.Track
+	status   player.Status
+	statusAt time.Time
+	monitor  visualizer.Monitor
+	bands    []float64
+	wave     []float64
+	style    SpectrumStyle
+	history  *spectrumHistory
+	game     *rhythmGame
 
 	// searcher is the catalogue lookup behind the search panel.
 	searcher Searcher
@@ -238,15 +235,16 @@ type playerModel struct {
 	tint    string
 	palette []lipgloss.Style
 
-	// pulse counts status ticks. It is what makes the pulse grow and the dots
-	// move, and it is deliberately a plain counter: the animation is the only
-	// thing it drives, so nothing has to be unwound when it is not drawn.
-	pulse int
+	// The status dots keep their original pace even when synced lyrics
+	// need more frequent redraws.
+	pulse     int
+	lastPulse time.Time
 
 	started            bool
 	showQueue          bool
 	showSpectrum       bool
 	spectrumEpoch      uint
+	frameStart         time.Time
 	controlNoticeUntil time.Time
 	showHelp           bool
 	stopAfter          time.Duration
@@ -257,7 +255,7 @@ type playerModel struct {
 
 func (m playerModel) Init() tea.Cmd {
 	if m.game != nil && m.game.practiceBPM > 0 {
-		return rhythmFrame(m.spectrumEpoch)
+		return m.nextFrame(rhythmTick(m.spectrumEpoch))
 	}
 	var commands []tea.Cmd
 
@@ -274,9 +272,9 @@ func (m playerModel) Init() tea.Cmd {
 		}))
 	}
 	if m.monitor != nil && m.showSpectrum {
-		commands = append(commands, sampleSpectrum(m.spectrumEpoch))
+		commands = append(commands, m.nextFrame(spectrumTick(m.spectrumEpoch)))
 	}
-	commands = append(commands, pulseTick())
+	commands = append(commands, m.pulseTick())
 	if command := m.artCommand(); command != nil {
 		commands = append(commands, command)
 	}
@@ -284,21 +282,24 @@ func (m playerModel) Init() tea.Cmd {
 	return tea.Batch(commands...)
 }
 
-// pulseTick advances the status line's animation. It always re-arms: the pulse
-// has to keep moving while the engine boots and the dots while a track plays,
-// and a tick that costs one integer is not worth the bookkeeping of stopping
-// and starting it around those states.
-func pulseTick() tea.Cmd {
-	return tea.Tick(statusInterval, func(time.Time) tea.Msg {
-		return pulseMsg{}
-	})
+// Keep following synced lyrics even when audio capture is disabled. This
+// local timer never queries the playback backend.
+func (m playerModel) pulseTick() tea.Cmd {
+	interval := statusInterval
+	// A running spectrum timer already slows to the lyric interval when
+	// the panel covers it. Only supply that clock here if capture is off.
+	if (!m.showSpectrum || m.monitor == nil) && m.showLyrics && m.lyrics != nil && m.lyrics.Synced && !m.status.Paused && !m.status.Finished &&
+		!m.showHelp && !m.search.open && m.game == nil {
+		interval = lyricInterval
+	}
+	return tea.Every(interval, func(at time.Time) tea.Msg { return pulseMsg{at} })
 }
 
 // refresh polls the engine shortly from now. Polling gives both backends the
 // same shape: the browser has no event stream to subscribe to, and mpv needs
 // nothing more than this.
 func refresh(engine player.Engine) tea.Cmd {
-	return tea.Tick(500*time.Millisecond, func(time.Time) tea.Msg {
+	return tea.Tick(pollInterval, func(time.Time) tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
@@ -310,9 +311,26 @@ func refresh(engine player.Engine) tea.Cmd {
 	})
 }
 
-// Epochs prevent a rapid off/on toggle from starting two sampling loops.
-func sampleSpectrum(epoch uint) tea.Cmd {
-	return tea.Tick(spectrumInterval, func(time.Time) tea.Msg { return spectrumTick(epoch) })
+// Bubble Tea starts its renderer just before the first messages arrive.
+// Prepare each frame halfway between flushes. Reusing the same origin
+// keeps rendering work out of the interval and skips missed deadlines.
+func frameDelay(elapsed time.Duration) time.Duration {
+	return frameInterval - (elapsed+frameInterval/2)%frameInterval
+}
+
+func (m playerModel) nextFrame(msg tea.Msg) tea.Cmd {
+	delay := frameInterval
+	if !m.frameStart.IsZero() {
+		delay = frameDelay(time.Since(m.frameStart))
+	}
+	return tea.Tick(delay, func(time.Time) tea.Msg { return msg })
+}
+
+func (m *playerModel) resize(msg tea.WindowSizeMsg) {
+	m.width, m.height = msg.Width, msg.Height
+	if m.frameStart.IsZero() {
+		m.frameStart = time.Now()
+	}
 }
 
 // control runs an engine action off the update loop. While the engine is still
@@ -481,10 +499,14 @@ func (m playerModel) artCommand() tea.Cmd {
 func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		wasFrozen := m.game != nil && m.rhythmFrozen()
 		if m.game != nil {
-			m.game.advance(time.Now(), m.rhythmFrozen())
+			m.game.advance(time.Now(), wasFrozen)
 		}
-		m.width, m.height = msg.Width, msg.Height
+		m.resize(msg)
+		if m.game != nil && wasFrozen != m.rhythmFrozen() {
+			m.game.syncClick(m.rhythmFrozen())
+		}
 		// A window that grew or shrank leaves the old frame's borders behind
 		// if the renderer only repaints the rows the new card happens to use.
 		// Clear once on resize so the first frame at the new size is clean.
@@ -543,6 +565,12 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case statusMsg:
 		previous := m.status
 		m.status = player.Status(msg)
+		m.statusAt = time.Now()
+		if m.status.Position == previous.Position && m.status.Index == previous.Index {
+			// The stream may be buffering. Don't repeatedly advance across
+			// the same lyric boundary while the backend is stalled.
+			m.statusAt = time.Time{}
+		}
 		if previous.Index != m.status.Index || m.status.Paused || m.status.Finished ||
 			m.status.Position < previous.Position-1 || m.status.Position > previous.Position+3 {
 			m.resetSpectrum()
@@ -629,7 +657,7 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.stepRhythm(time.Now())
-		return m, rhythmFrame(m.spectrumEpoch)
+		return m, m.nextFrame(rhythmTick(m.spectrumEpoch))
 
 	case spectrumTick:
 		if m.game != nil || uint(msg) != m.spectrumEpoch || !m.showSpectrum || m.monitor == nil {
@@ -637,7 +665,8 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.showHelp || m.showLyrics || m.search.open || m.status.Paused || m.status.Finished || m.engine == nil {
 			m.resetSpectrum()
-			return m, sampleSpectrum(m.spectrumEpoch)
+			epoch := m.spectrumEpoch
+			return m, tea.Every(lyricInterval, func(time.Time) tea.Msg { return spectrumTick(epoch) })
 		}
 		return m.Update(bandsMsg(m.monitor.Bands()))
 
@@ -652,13 +681,16 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.updateSpectrum(msg, source)
 		}
 		if m.monitor != nil {
-			return m, sampleSpectrum(m.spectrumEpoch)
+			return m, m.nextFrame(spectrumTick(m.spectrumEpoch))
 		}
 		return m, nil
 
 	case pulseMsg:
-		m.pulse++
-		return m, pulseTick()
+		if slot := msg.at.Truncate(statusInterval); m.lastPulse.IsZero() || slot.After(m.lastPulse) {
+			m.pulse++
+			m.lastPulse = slot
+		}
+		return m, m.pulseTick()
 
 	case artMsg:
 		// A cover that arrives late is only useful if it is still the track on
@@ -702,7 +734,7 @@ func (m playerModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if !m.showSpectrum {
 			m.showSpectrum = true
 			m.spectrumEpoch++
-			return m, sampleSpectrum(m.spectrumEpoch)
+			return m, m.nextFrame(spectrumTick(m.spectrumEpoch))
 		}
 		return m, nil
 	}
@@ -833,7 +865,7 @@ func (m playerModel) transportKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.spectrumEpoch++
 		m.showSpectrum = !m.showSpectrum
 		if m.showSpectrum {
-			return m, sampleSpectrum(m.spectrumEpoch)
+			return m, m.nextFrame(spectrumTick(m.spectrumEpoch))
 		}
 	}
 	return m, nil
@@ -1591,7 +1623,7 @@ func (m playerModel) lyricsBody(width, rows int) []string {
 	// starts at the top, which is where the first line is.
 	active := -1
 	if m.lyrics.Synced {
-		active = m.lyrics.LineAt(m.playhead())
+		active = m.lyrics.LineAt(m.playheadAt(time.Now()))
 	}
 
 	// Wrapping happens before the window is chosen: a line that needs two rows
@@ -1630,13 +1662,20 @@ func (m playerModel) lyricsNote(width int, note string) []string {
 	return []string{helpStyle.Render(centreIn(note, width))}
 }
 
-// playhead is the engine's position as a duration. The status carries seconds
-// because that is what both engines report; lyrics need the finer form.
-func (m playerModel) playhead() time.Duration {
+// Interpolate locally for at most one polling interval. Pauses, seeks
+// and track changes take effect with the next authoritative status.
+func (m playerModel) playheadAt(now time.Time) time.Duration {
 	if m.status.Position <= 0 {
 		return 0
 	}
-	return time.Duration(m.status.Position * float64(time.Second))
+	pos := time.Duration(m.status.Position * float64(time.Second))
+	if !m.statusAt.IsZero() && !m.status.Paused && !m.status.Finished {
+		pos += min(pollInterval, max(0, now.Sub(m.statusAt)))
+		if m.status.Duration > 0 {
+			pos = min(pos, time.Duration(m.status.Duration*float64(time.Second)))
+		}
+	}
+	return pos
 }
 
 // wrapLyric breaks one lyric line to the width of the column. Lyrics are
@@ -1777,7 +1816,8 @@ func (m playerModel) progressLine(content int) string {
 		icon = "⏸"
 	}
 
-	elapsed := clock(m.status.Position)
+	position := m.playheadAt(time.Now()).Seconds()
+	elapsed := clock(position)
 	total := clock(duration)
 
 	// icon + 2 + elapsed + 2 + bar + 2 + total
@@ -1786,7 +1826,7 @@ func (m playerModel) progressLine(content int) string {
 
 	return style.Render(icon) + "  " +
 		valueStyle.Render(elapsed) + "  " +
-		m.bar(m.status.Position, duration, barWidth) + "  " +
+		m.bar(position, duration, barWidth) + "  " +
 		helpStyle.Render(total)
 }
 
@@ -2226,7 +2266,7 @@ func Play(opts Options) error {
 		}
 	}
 
-	program := tea.NewProgram(model, tea.WithAltScreen())
+	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithFPS(animationFPS))
 	final, err := program.Run()
 
 	if model.start != nil {

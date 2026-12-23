@@ -26,7 +26,7 @@ func spectrumModel() playerModel {
 		monitor.samples[i] = .3 * math.Sin(float64(i)*.2)
 	}
 	m.monitor = monitor
-	for i := 0; i < maxContentWidth+3; i++ {
+	for i := 0; i < historyFrames+3; i++ {
 		m.updateSpectrum(testBands(), monitor)
 	}
 	return m
@@ -128,7 +128,9 @@ func TestSpectrumModesAreDistinctAndFit(t *testing.T) {
 
 func TestSpectrumHistoryAndSymmetry(t *testing.T) {
 	m := testModel(100, 30)
-	m.updateSpectrum([]float64{1, 0}, nil)
+	for i := 0; i < int((waterfallColumn+frameInterval/2)/frameInterval); i++ {
+		m.updateSpectrum([]float64{1, 0}, nil)
+	}
 	m.updateSpectrum([]float64{0, 1}, nil)
 	m.style = waterfall
 	rows := m.spectrumGrid(3, 2, 1)
@@ -148,7 +150,7 @@ func TestSpectrumHistoryAndSymmetry(t *testing.T) {
 	if got := strings.Join(m.spectrumGrid(1, 2, 1), ""); got != "▄▀" {
 		t.Fatalf("expected vertical mirror: %q", got)
 	}
-	for i := 0; i < maxContentWidth; i++ {
+	for i := 0; i < historyFrames; i++ {
 		m.updateSpectrum([]float64{0, 0}, nil)
 	}
 	for i, name := range spectrumNames {
@@ -223,6 +225,21 @@ func TestSpectrumStyleFlags(t *testing.T) {
 	for _, bad := range []string{"0", "8", "off", "fake", ""} {
 		if style.Set(bad) == nil {
 			t.Fatalf("accepted invalid style %q", bad)
+		}
+	}
+}
+
+func TestSmallSpectrumChangesRemainVisible(t *testing.T) {
+	// Neither change crosses a whole row. The terminal should still have
+	// a new edge or peak to draw instead of repeating the previous frame.
+	for _, style := range []SpectrumStyle{mirror, peaks} {
+		m := testModel(80, 24)
+		m.style = style
+		m.updateSpectrum([]float64{.26}, nil)
+		before := strings.Join(m.spectrumGrid(1, 4, 1), "")
+		m.updateSpectrum([]float64{.35}, nil)
+		if after := strings.Join(m.spectrumGrid(1, 4, 1), ""); before == after {
+			t.Fatalf("%s lost sub-row motion: %q", style, before)
 		}
 	}
 }

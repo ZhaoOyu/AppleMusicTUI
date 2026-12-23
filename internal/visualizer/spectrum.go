@@ -26,8 +26,8 @@ const (
 	// with frequency, so without this every bar leans left.
 	tiltDBPerOctave = 3
 
-	// attack and release are the per-frame easing applied to the bars. The
-	// bars jump up and sink slowly, which is what makes a spectrum readable.
+	// Easing over 40 ms. Scale by the amount of fresh audio so a faster
+	// refresh rate does not speed up the rise and fall of the bars.
 	attack  = 0.55
 	release = 0.16
 )
@@ -100,11 +100,10 @@ func (s *Spectrum) Push(samples []float64) {
 // frequency to high. The slice is owned by the analyser and is only valid
 // until the next call.
 func (s *Spectrum) Levels() []float64 {
-	// Analysing on every display frame would be wasted work; a quarter of a
-	// window of new audio is plenty to move the bars.
-	if s.fresh >= fftSize/4 {
-		s.fresh = 0
+	// Coalesce small reads, but always analyse a full frame of new audio.
+	if s.fresh >= min(fftSize/4, max(1, s.sampleRate/FrameRate)) {
 		s.analyse()
+		s.fresh = 0
 	}
 	return s.levels
 }
@@ -117,6 +116,9 @@ func (s *Spectrum) analyse() {
 	}
 	fft(s.re, s.im)
 
+	periods := 25 * float64(s.fresh) / float64(s.sampleRate)
+	rise := 1 - math.Pow(1-attack, periods)
+	fall := 1 - math.Pow(1-release, periods)
 	bins := fftSize / 2
 	// A full-scale sine comes out of this FFT with a magnitude of fftSize/2,
 	// so scaling by 2/fftSize leaves amplitude in 0..1 and makes the dB
@@ -144,9 +146,9 @@ func (s *Spectrum) analyse() {
 		db := 20*math.Log10(mean+1e-12) + s.tilt[band]
 		target := clamp01((db - floorDB) / (ceilingDB - floorDB))
 
-		ease := release
+		ease := fall
 		if target > s.levels[band] {
-			ease = attack
+			ease = rise
 		}
 		s.levels[band] += (target - s.levels[band]) * ease
 	}

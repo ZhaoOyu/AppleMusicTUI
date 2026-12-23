@@ -1,6 +1,9 @@
 // Package visualizer turns audio output into spectrum frames.
 package visualizer
 
+// FrameRate is shared by audio capture, the offline generator and the TUI.
+const FrameRate = 60
+
 // Monitor yields spectrum frames. Each call to Bands returns an owned slice.
 type Monitor interface {
 	Bands() []float64

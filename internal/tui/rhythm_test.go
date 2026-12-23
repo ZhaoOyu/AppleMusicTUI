@@ -101,9 +101,9 @@ func TestRhythmAutoTempoFromPCM(t *testing.T) {
 	m.game = newRhythm("", 0, start)
 	m.showSpectrum = false
 	fft := visualizer.NewSpectrum(48000)
-	for frame := 0; frame < 160; frame++ {
-		var chunk [1200]float64
-		if frame >= 40 && frame%20 < 3 {
+	for frame := 0; frame < 4*animationFPS; frame++ {
+		var chunk [48000 / animationFPS]float64
+		if frame >= animationFPS && frame%(animationFPS/2) < 5 {
 			for i := range chunk {
 				t := float64(i+frame*len(chunk)) / 48000
 				chunk[i] = .65 * math.Sin(2*math.Pi*80*t)
@@ -111,8 +111,8 @@ func TestRhythmAutoTempoFromPCM(t *testing.T) {
 		}
 		fft.Push(chunk[:])
 		m.monitor = fixedMonitor{bands: append([]float64(nil), fft.Levels()...)}
-		m.stepRhythm(start.Add(time.Duration(frame+1) * 25 * time.Millisecond))
-		if frame < 100 && m.game.period != 0 {
+		m.stepRhythm(start.Add(time.Duration(frame+1) * frameInterval))
+		if frame < 5*animationFPS/2 && m.game.period != 0 {
 			t.Fatal("silence or fewer than four attacks started the game")
 		}
 	}
@@ -242,5 +242,42 @@ func TestRhythmMetronome(t *testing.T) {
 	}
 	if !bytes.Equal(clickPCM(100*time.Millisecond, dt, period), silence) {
 		t.Fatal("sound leaked between beats")
+	}
+}
+
+func TestPracticeClockWithoutRedraws(t *testing.T) {
+	start := time.Unix(0, 0)
+	g := newRhythm("Practice", 160, start)
+	g.click = &metronome{}
+	g.key("enter")
+	// Deliver only audio ticks. The UI could be waiting for the terminal.
+	run := g.click.run.Load()
+	var pcm []byte
+	for t := frameInterval; t < 2*g.period; t += frameInterval {
+		pcm = append(pcm, run.samples(start.Add(t))...)
+	}
+	now := start.Add(2 * g.period)
+	pcm = append(pcm, run.samples(now)...)
+	if !bytes.Equal(pcm, clickPCM(0, 2*g.period, g.period)) {
+		t.Fatal("redraw delay interrupted the metronome")
+	}
+	g.advance(now, false)
+	g.syncClick(true)
+	if g.click.run.Load() != nil {
+		t.Fatal("metronome kept running during a pause")
+	}
+	now = now.Add(time.Second)
+	g.advance(now, true)
+	g.syncClick(false)
+	run = g.click.run.Load()
+	if !bytes.Equal(run.samples(now.Add(frameInterval)), clickPCM(2*g.period, frameInterval, g.period)) {
+		t.Fatal("resume shifted the next beat")
+	}
+	if len(run.samples(now.Add(time.Second))) != 0 {
+		t.Fatal("slow audio device replayed stale beats")
+	}
+	g.key("r")
+	if !bytes.Equal(g.click.run.Load().samples(now.Add(frameInterval)), clickPCM(0, frameInterval, g.period)) {
+		t.Fatal("restart missed the downbeat")
 	}
 }
