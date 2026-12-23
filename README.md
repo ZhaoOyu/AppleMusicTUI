@@ -14,6 +14,25 @@ A terminal Apple Music client for searching, browsing playlists, and playback.
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="MIT licence"></a>
 </p>
 
+## 这个 Fork 改了什么
+
+本分支基于 [AppleMusicTUI v0.3.0](https://github.com/kuzhienterprises/AppleMusicTUI/tree/2ea19ef8a74f5abd2d54a21a2c82060a393ceed3)。请按下方步骤从源码构建本分支，页面中的安装脚本和发行包仍指向上游版本。
+
+| 功能 | 变化 |
+| --- | --- |
+| 实时频谱 | Linux 支持通过 PulseAudio 或 PipeWire 的 PulseAudio 服务采集输出，优先读取播放器音频。Windows 继续使用 WASAPI。采集不到音频时柱条留空，离线演示才使用测试信号。 |
+| 频谱显示 | 柱条跟随封面配色，底部与封面对齐，顶部留出曲目信息。目标刷新率为 60 FPS。按 `v` 或 `F8` 显示或隐藏。 |
+| 歌词查找 | 优先用 Apple Music 的曲库 ID 获取歌词。查找失败时，先读本地 LRC 或 TXT 文件，再查 LRCLIB。匹配时核对歌名、歌手和已知时长。 |
+| 歌词与进度 | 按 `y` 打开歌词。同步歌词每 500 毫秒跟随播放位置更新，未唱部分显示为灰色。无时间戳时用 `[` 和 `]` 翻页。进度条在两次查询之间平滑移动。 |
+| 歌单与切歌 | 即使部分歌曲无法载入，只要 MusicKit 已确认初始队列且播放进度持续前进，播放器就能继续播放。限制重复切歌，切歌失败后仍可操作。播放多曲歌单的第一首时按 `p` 从头播放。 |
+| 播放控制 | 播放时显示 ⏸，暂停时显示 ▶，图标提示空格键的下一步操作。正常播放中若网页连续 12 秒未收到终端状态查询，会尝试暂停，避免终端意外退出后继续出声。 |
+
+开发期间试验的六种额外频谱样式和节奏小游戏已移除，当前保留实时柱状频谱。
+
+**歌词隐私**　默认模式下，Apple 和本地都未找到歌词时，播放器会把歌名和歌手发送给 LRCLIB。设置 `AMQ_LYRICS=local` 可保留 Apple 和本地文件查询并关闭 LRCLIB。设置 `AMQ_LYRICS=apple` 则只查询 Apple。
+
+**排查问题**　运行 `./bin/am spectrum-demo` 离线预览，播放音乐时用 `./bin/am spectrum-check` 检查输出采集。用 `./bin/am lyrics-check` 检查 Apple 歌词服务，或用 `./bin/am lyrics-check "歌名" "歌手" 257` 检查备用来源，末尾的歌曲时长以秒为单位，可省略。
+
 ## Local development
 
 This independent version builds on [KuzhiEnterprises/AppleMusicTUI](https://github.com/kuzhienterprises/AppleMusicTUI) v0.3.0 under its [MIT license](LICENSE). Build the local source for these changes. The installers, badges and release links below belong to upstream.
