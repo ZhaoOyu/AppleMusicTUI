@@ -22,6 +22,7 @@ This independent version builds on [KuzhiEnterprises/AppleMusicTUI](https://gith
 go build -o bin/am ./cmd/am
 ./bin/am spectrum-demo
 ./bin/am spectrum-check
+./bin/am rhythm --bpm 110
 ./bin/am playlists
 ```
 
@@ -156,10 +157,23 @@ browser boot: process 3.8s, page target 100ms, MusicKit 5.4s, queue 2.2s, first 
 | `/` | Search and add to queue |
 | `y` | Show or hide lyrics |
 | `v` or `F8` | Toggle spectrum |
+| `g` | Open or close the rhythm game |
 | `[` / `]` | Page through untimed lyrics |
 | `?` | Show keys |
 | `esc` | Close an overlay, then quit |
 | `q` | Quit |
+
+## Rhythm game
+
+Press `g` in the player. The four lanes use the cover palette. After a four-beat count-in, press `D`, `F`, `J` or `K` as each note reaches the matching pad. Every round has 32 notes. A hit within 65 ms earns 100 points, a hit within 145 ms earns 60, and a wrong or missed note breaks the combo.
+
+- **Auto** estimates the beat from the player's audio monitor. A steady drum pattern works best.
+- **Tap** lets you set the tempo and beat position. Press `t` four times in time with the music to start a fresh round. This also works with `--no-spectrum`.
+- **Fixed** starts at 110 BPM when you press Enter while waiting for a beat.
+
+Space pauses or resumes playback and the game together. Press `r` to replay the chart or Esc to return to the player. Skipping or seeking starts beat detection again.
+
+For offline practice, run `./bin/am rhythm --bpm 120` and press Enter. Choose 60–200 BPM. The metronome uses `paplay` when available and falls back to visual beats. Use `--silent` to play quietly. Practice needs no login. The game needs a terminal at least 42 columns by 16 rows.
 
 ## Lyrics
 
@@ -214,7 +228,7 @@ The key is the only part that costs money, and the default model is the cheapest
 │                                                            │
 │  Playing...                                                │
 │                                                            │
-│  space play   ←→ seek   ↑↓ vol   n/p track                 │
+│  space play   ←→ seek   ↑↓ vol   n/p track   g game        │
 │  a queue   / search   y lyrics   v viz   ? help   q quit   │
 ╰────────────────────────────────────────────────────────────╯
 ```

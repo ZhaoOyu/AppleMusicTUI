@@ -190,6 +190,7 @@ type playerModel struct {
 	status  player.Status
 	monitor visualizer.Monitor
 	bands   []float64
+	game    *rhythmGame
 
 	// searcher is the catalogue lookup behind the search panel.
 	searcher Searcher
@@ -251,6 +252,9 @@ type playerModel struct {
 }
 
 func (m playerModel) Init() tea.Cmd {
+	if m.game != nil && m.game.practiceBPM > 0 {
+		return rhythmFrame(m.spectrumEpoch)
+	}
 	var commands []tea.Cmd
 
 	switch {
@@ -473,6 +477,9 @@ func (m playerModel) artCommand() tea.Cmd {
 func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		if m.game != nil {
+			m.game.advance(time.Now(), m.rhythmFrozen())
+		}
 		m.width, m.height = msg.Width, msg.Height
 		// A window that grew or shrank leaves the old frame's borders behind
 		// if the renderer only repaints the rows the new card happens to use.
@@ -530,7 +537,11 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 
 	case statusMsg:
+		previous := m.status
 		m.status = player.Status(msg)
+		if m.game != nil {
+			m.rhythmStatus(previous, time.Now())
+		}
 		if id := m.currentTrack().ID; id != m.lyricsTrack {
 			m.lyricsTrack = ""
 			m.lyrics = nil
@@ -605,8 +616,15 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.lyrics = msg.doc
 		return m, nil
 
+	case rhythmTick:
+		if m.game == nil || uint(msg) != m.spectrumEpoch {
+			return m, nil
+		}
+		m.stepRhythm(time.Now())
+		return m, rhythmFrame(m.spectrumEpoch)
+
 	case spectrumTick:
-		if uint(msg) != m.spectrumEpoch || !m.showSpectrum || m.monitor == nil {
+		if m.game != nil || uint(msg) != m.spectrumEpoch || !m.showSpectrum || m.monitor == nil {
 			return m, nil
 		}
 		if m.showHelp || m.showLyrics || m.search.open || m.status.Paused || m.engine == nil {
@@ -616,6 +634,9 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.Update(bandsMsg(m.monitor.Bands()))
 
 	case bandsMsg:
+		if m.game != nil {
+			return m, nil
+		}
 		m.bands = msg
 		if m.monitor != nil && m.showSpectrum {
 			return m, sampleSpectrum(m.spectrumEpoch)
@@ -658,7 +679,16 @@ func (m playerModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.search.open {
 		return m.handleSearchKey(msg)
 	}
+	if m.game != nil {
+		return m.rhythmKey(msg)
+	}
+	if msg.String() == "g" {
+		return m.openRhythm()
+	}
+	return m.transportKey(msg)
+}
 
+func (m playerModel) transportKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c":
 		return m, tea.Quit
@@ -918,6 +948,9 @@ var layouts = []layout{
 func (m playerModel) View() string {
 	if m.err != nil {
 		return m.centre("\n" + errorStyle.Render(m.err.Error()) + "\n")
+	}
+	if m.game != nil {
+		return m.rhythmView()
 	}
 	if len(m.tracks) == 0 {
 		return ""
@@ -1835,6 +1868,7 @@ var helpHints = [][2]string{
 	{"/", "search and add to the queue"},
 	{"y", "show or hide the lyrics"},
 	{"v / F8", "show or hide the spectrum"},
+	{"g", "play the rhythm game"},
 	{"esc / q", "close a panel, or quit"},
 }
 
@@ -1926,7 +1960,7 @@ func (m playerModel) pulseFrame() string {
 // footerHints is the hint footer, grouped into the lines it is drawn on, so a
 // narrow card never drops a single stray hint onto a line of its own.
 var footerHints = [][][2]string{
-	{{"space", "play"}, {"←→", "seek"}, {"↑↓", "vol"}, {"n/p", "track"}},
+	{{"space", "play"}, {"←→", "seek"}, {"↑↓", "vol"}, {"n/p", "track"}, {"g", "game"}},
 	{{"a", "queue"}, {"/", "search"}, {"y", "lyrics"}, {"v", "viz"}, {"?", "help"}, {"q", "quit"}},
 }
 
