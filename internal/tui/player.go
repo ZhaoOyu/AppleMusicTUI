@@ -113,7 +113,6 @@ type Options struct {
 	// StopAfter quits once playback has run this long.
 	StopAfter               time.Duration
 	NoSpectrum, SpectrumMix bool
-	SpectrumStyle           SpectrumStyle
 }
 
 type (
@@ -188,10 +187,6 @@ type playerModel struct {
 	statusAt time.Time
 	monitor  visualizer.Monitor
 	bands    []float64
-	wave     []float64
-	style    SpectrumStyle
-	history  *spectrumHistory
-	game     *rhythmGame
 
 	// searcher is the catalogue lookup behind the search panel.
 	searcher Searcher
@@ -252,9 +247,6 @@ type playerModel struct {
 }
 
 func (m playerModel) Init() tea.Cmd {
-	if m.game != nil && m.game.practiceBPM > 0 {
-		return m.nextFrame(rhythmTick(m.spectrumEpoch))
-	}
 	var commands []tea.Cmd
 
 	switch {
@@ -270,7 +262,7 @@ func (m playerModel) Init() tea.Cmd {
 		}))
 	}
 	if m.monitor != nil && m.showSpectrum {
-		commands = append(commands, m.nextFrame(spectrumTick(m.spectrumEpoch)))
+		commands = append(commands, m.nextFrame())
 	}
 	commands = append(commands, pulseTick())
 	if command := m.artCommand(); command != nil {
@@ -307,12 +299,13 @@ func frameDelay(elapsed time.Duration) time.Duration {
 	return frameInterval - (elapsed+frameInterval/2)%frameInterval
 }
 
-func (m playerModel) nextFrame(msg tea.Msg) tea.Cmd {
+func (m playerModel) nextFrame() tea.Cmd {
+	epoch := m.spectrumEpoch
 	delay := frameInterval
 	if !m.frameStart.IsZero() {
 		delay = frameDelay(time.Since(m.frameStart))
 	}
-	return tea.Tick(delay, func(time.Time) tea.Msg { return msg })
+	return tea.Tick(delay, func(time.Time) tea.Msg { return spectrumTick(epoch) })
 }
 
 func (m *playerModel) resize(msg tea.WindowSizeMsg) {
@@ -488,14 +481,7 @@ func (m playerModel) artCommand() tea.Cmd {
 func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		wasFrozen := m.game != nil && m.rhythmFrozen()
-		if m.game != nil {
-			m.game.advance(time.Now(), wasFrozen)
-		}
 		m.resize(msg)
-		if m.game != nil && wasFrozen != m.rhythmFrozen() {
-			m.game.syncClick(m.rhythmFrozen())
-		}
 		// A window that grew or shrank leaves the old frame's borders behind
 		// if the renderer only repaints the rows the new card happens to use.
 		// Clear once on resize so the first frame at the new size is clean.
@@ -561,10 +547,7 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if previous.Index != m.status.Index || m.status.Paused || m.status.Finished ||
 			m.status.Position < previous.Position-1 || m.status.Position > previous.Position+3 {
-			m.resetSpectrum()
-		}
-		if m.game != nil {
-			m.rhythmStatus(previous, time.Now())
+			m.bands = nil
 		}
 		if id := m.currentTrack().ID; id != m.lyricsTrack {
 			m.lyricsTrack = ""
@@ -640,41 +623,33 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.lyrics = msg.doc
 		return m, nil
 
-	case rhythmTick:
-		if m.game == nil || uint(msg) != m.spectrumEpoch {
-			return m, nil
-		}
-		m.stepRhythm(time.Now())
-		return m, m.nextFrame(rhythmTick(m.spectrumEpoch))
-
 	case spectrumTick:
-		if m.game != nil || uint(msg) != m.spectrumEpoch || !m.showSpectrum || m.monitor == nil {
+		if uint(msg) != m.spectrumEpoch || !m.showSpectrum || m.monitor == nil {
 			return m, nil
 		}
 		if m.showLyrics {
 			// Closing the lyrics panel restarts the spectrum clock.
-			m.resetSpectrum()
+			m.bands = nil
 			return m, nil
 		}
 		if m.showHelp || m.search.open || m.status.Paused || m.status.Finished || m.engine == nil {
-			m.resetSpectrum()
+			m.bands = nil
 			epoch := m.spectrumEpoch
 			return m, tea.Every(spectrumIdleInterval, func(time.Time) tea.Msg { return spectrumTick(epoch) })
 		}
 		return m.Update(bandsMsg(m.monitor.Bands()))
 
 	case bandsMsg:
-		if m.game != nil || !m.showSpectrum {
+		if !m.showSpectrum {
 			return m, nil
 		}
-		source, _ := m.monitor.(waveformSource)
 		if c, ok := m.monitor.(interface{ Captured() bool }); ok && !c.Captured() {
-			m.resetSpectrum()
+			m.bands = nil
 		} else {
-			m.updateSpectrum(msg, source)
+			m.bands = msg
 		}
 		if m.monitor != nil {
-			return m, m.nextFrame(spectrumTick(m.spectrumEpoch))
+			return m, m.nextFrame()
 		}
 		return m, nil
 
@@ -714,24 +689,7 @@ func (m playerModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.search.open {
 		return m.handleSearchKey(msg)
 	}
-	if m.game != nil {
-		return m.rhythmKey(msg)
-	}
-	if msg.String() == "g" {
-		return m.openRhythm()
-	}
-	if m.monitor != nil && !msg.Paste && m.chooseSpectrum(msg.String()) {
-		if !m.showSpectrum {
-			m.showSpectrum = true
-			m.spectrumEpoch++
-			return m, m.nextFrame(spectrumTick(m.spectrumEpoch))
-		}
-		return m, nil
-	}
-	return m.transportKey(msg)
-}
 
-func (m playerModel) transportKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c":
 		return m, tea.Quit
@@ -833,7 +791,7 @@ func (m playerModel) transportKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if !m.showLyrics {
 			if m.showSpectrum && m.monitor != nil {
 				m.spectrumEpoch++
-				return m, tea.Batch(clear, m.nextFrame(spectrumTick(m.spectrumEpoch)))
+				return m, tea.Batch(clear, m.nextFrame())
 			}
 			return m, clear
 		}
@@ -855,11 +813,11 @@ func (m playerModel) transportKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.monitor == nil {
 			return m, nil
 		}
-		m.resetSpectrum()
+		m.bands = nil
 		m.spectrumEpoch++
 		m.showSpectrum = !m.showSpectrum
 		if m.showSpectrum {
-			return m, m.nextFrame(spectrumTick(m.spectrumEpoch))
+			return m, m.nextFrame()
 		}
 	}
 	return m, nil
@@ -999,9 +957,6 @@ var layouts = []layout{
 func (m playerModel) View() string {
 	if m.err != nil {
 		return m.centre("\n" + errorStyle.Render(m.err.Error()) + "\n")
-	}
-	if m.game != nil {
-		return m.rhythmView()
 	}
 	if len(m.tracks) == 0 {
 		return ""
@@ -1228,14 +1183,6 @@ func (m playerModel) headerLine(width int) string {
 	volume := m.volumeWidget()
 	counter := helpStyle.Render(m.counter())
 	mark := headerStyle.Render("♫ Apple Music")
-	if m.spectrumVisible(width) && !m.showLyrics && !m.search.open && !m.showHelp {
-		label := m.accentStyle().Render(m.style.label())
-		if cellWidth(mark)+cellWidth(label)+cellWidth(volume)+4 <= width {
-			mark += "   " + label
-		} else {
-			mark = headerStyle.Render("♫ ") + label
-		}
-	}
 
 	// Narrow windows give things up in order of how little they are missed:
 	// first the track counter, then the long wordmark, which shortens to the
@@ -1784,6 +1731,37 @@ func (m playerModel) spectrumLines(width int) []string {
 	return m.spectrumGrid(width, spectrumRows, 1)
 }
 
+func (m playerModel) spectrumGrid(width, height, stride int) []string {
+	if width <= 0 || height <= 0 {
+		return nil
+	}
+	stride = max(1, stride)
+	columns := (width + stride - 1) / stride
+	rows := make([]strings.Builder, height)
+	steps := height * len(spectrumBlocks)
+	for column := 0; column < width; column++ {
+		filled := 0
+		if column%stride == 0 {
+			level := m.bandAt(column/stride, columns)
+			filled = clampInt(int(level*float64(steps)+.5), 0, steps)
+		}
+		style := m.columnStyle(column, width)
+		for row := range rows {
+			cell := clampInt(filled-(height-1-row)*len(spectrumBlocks), 0, len(spectrumBlocks))
+			if cell == 0 {
+				rows[row].WriteByte(' ')
+			} else {
+				rows[row].WriteString(style.Render(string(spectrumBlocks[cell-1])))
+			}
+		}
+	}
+	lines := make([]string, height)
+	for i := range rows {
+		lines[i] = rows[i].String()
+	}
+	return lines
+}
+
 // columnStyle picks the gradient step for a column. The analyser produces far
 // fewer bands than there are columns, so the colour ramp is what carries the
 // sense of width.
@@ -1796,6 +1774,29 @@ func (m playerModel) columnStyle(column, width int) lipgloss.Style {
 		return palette[0]
 	}
 	return palette[clampInt(column*len(palette)/width, 0, len(palette)-1)]
+}
+
+func (m playerModel) bandAt(column, width int) float64 {
+	bands := m.bands
+	if len(bands) == 0 || width <= 0 {
+		return 0
+	}
+	if width <= len(bands) {
+		// Keep narrow peaks visible even when several bands share a bar.
+		lo, hi := column*len(bands)/width, (column+1)*len(bands)/width
+		var peak float64
+		for _, level := range bands[lo:hi] {
+			peak = max(peak, level)
+		}
+		return peak
+	}
+
+	position := float64(column) * float64(len(bands)-1) / float64(width-1)
+	low := int(position)
+	high := minInt(low+1, len(bands)-1)
+	weight := position - float64(low)
+
+	return bands[low]*(1-weight) + bands[high]*weight
 }
 
 // progressLine puts the transport control where the eye already is: the state
@@ -1891,10 +1892,6 @@ var helpHints = [][2]string{
 	{"/", "search and add to the queue"},
 	{"y", "show or hide the lyrics"},
 	{"v / F8", "show or hide the spectrum"},
-	{", / .", "previous / next style (V also advances)"},
-	{"1 – 4", "Bars, Wings, Mirror, Peaks"},
-	{"5 – 7", "Trace, Waterfall, Scope"},
-	{"g", "play the rhythm game"},
 	{"esc / q", "close a panel, or quit"},
 }
 
@@ -1986,7 +1983,7 @@ func (m playerModel) pulseFrame() string {
 // footerHints is the hint footer, grouped into the lines it is drawn on, so a
 // narrow card never drops a single stray hint onto a line of its own.
 var footerHints = [][][2]string{
-	{{"space", "play"}, {"←→", "seek"}, {"↑↓", "vol"}, {"n/p", "track"}, {"g", "game"}, {"1–7", "style"}},
+	{{"space", "play"}, {"←→", "seek"}, {"↑↓", "vol"}, {"n/p", "track"}},
 	{{"a", "queue"}, {"/", "search"}, {"y", "lyrics"}, {"v", "viz"}, {"?", "help"}, {"q", "quit"}},
 }
 
@@ -2026,7 +2023,7 @@ func (m playerModel) footerLines(content int) []string {
 	for _, group := range groups {
 		hints := make([]string, 0, len(group))
 		for _, hint := range group {
-			if m.monitor == nil && (hint[0] == "v" || hint[0] == "1–7") {
+			if m.monitor == nil && hint[0] == "v" {
 				continue
 			}
 			hints = append(hints, keyStyle.Render(hint[0])+" "+labelStyle.Render(hint[1]))
@@ -2241,7 +2238,6 @@ func Play(opts Options) error {
 		bands:        make([]float64, visualizer.BandCount),
 		palette:      defaultPalette,
 		showSpectrum: monitor != nil,
-		style:        opts.SpectrumStyle,
 		// The engine reports the real level on the first poll; until then the
 		// header should not claim the volume is zero.
 		status: player.Status{Volume: 100},

@@ -20,11 +20,11 @@ func TestOutputPCMPartialReads(t *testing.T) {
 	for _, chunk := range [][]byte{pcm[:1], pcm[1:501], pcm[501:]} {
 		w.Write(chunk)
 	}
-	if w.half || slices.Max(m.Bands()) < 0.1 || !m.Captured() || m.Waveform() == (Waveform{}) {
+	if w.half || slices.Max(m.Bands()) < 0.1 || !m.Captured() {
 		t.Error("split PCM did not produce real spectrum")
 	}
 	m.received = time.Now().Add(-time.Second)
-	if slices.Max(m.Bands()) != 0 || m.Captured() || m.Waveform() != (Waveform{}) {
+	if slices.Max(m.Bands()) != 0 || m.Captured() {
 		t.Error("stale samples must fade to silence")
 	}
 }

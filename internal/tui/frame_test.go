@@ -71,21 +71,3 @@ func TestProgressClock(t *testing.T) {
 		t.Fatal("stalled playhead kept advancing")
 	}
 }
-
-func TestRhythmNoteMotion(t *testing.T) {
-	const rows = 12
-	const beat = 500 * time.Millisecond
-	travel := countIn * beat
-	if notePosition(travel, beat, rows) != 0 || notePosition(perfectWindow, beat, rows) != 8*rows {
-		t.Fatal("note did not travel from the top to the pad")
-	}
-	// Align the keys with the nearest row while allowing sub-row movement.
-	last := 0
-	for left := travel; left > perfectWindow; left -= frameInterval {
-		pos := notePosition(left, beat, rows)
-		if pos < last || pos-last > 1 || pos > (rows-1)*8 {
-			t.Fatalf("jumped from %d to %d before the judgement window", last, pos)
-		}
-		last = pos
-	}
-}

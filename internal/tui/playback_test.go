@@ -45,6 +45,50 @@ func TestCoverSpectrumAlignment(t *testing.T) {
 	}
 }
 
+func TestSpectrumClearsOldFrames(t *testing.T) {
+	for _, action := range []string{"pause", "seek", "skip", "lyrics", "hide"} {
+		m := testModel(100, 30)
+		var msg tea.Msg
+		switch action {
+		case "pause", "seek", "skip":
+			status := m.status
+			switch action {
+			case "pause":
+				status.Paused = true
+			case "seek":
+				status.Position += 5
+			case "skip":
+				status.Index++
+			}
+			msg = statusMsg(status)
+		case "lyrics":
+			m.showLyrics = true
+			msg = spectrumTick(0)
+		case "hide":
+			msg = press("v")
+		}
+		next, _ := m.Update(msg)
+		if next.(playerModel).bands != nil {
+			t.Fatalf("%s retained stale signal", action)
+		}
+	}
+}
+
+func TestSpectrumUsesCoverPalette(t *testing.T) {
+	before := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(before)
+	m := testModel(100, 30)
+	m.palette = buildPalette("#123456", "#123456", paletteSteps)
+	lines := m.bodyColumn(maxContentWidth, true, artRows)
+	if len(lines) != artRows || !strings.Contains(lines[2], m.currentTrack().Title) {
+		t.Fatal("metadata moved")
+	}
+	if !strings.Contains(strings.Join(lines[5:], ""), "18;52;86") {
+		t.Fatal("bars did not use cover colour")
+	}
+}
+
 type rejectedSkip struct{ stubEngine }
 
 func (*rejectedSkip) Previous(context.Context) error { return errors.New("skip unavailable") }

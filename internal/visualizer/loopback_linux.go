@@ -74,7 +74,6 @@ type pulseMonitor struct {
 	wake     chan struct{}
 	mu       sync.Mutex
 	levels   [BandCount]float64
-	wave     Waveform
 	received time.Time
 }
 
@@ -100,15 +99,6 @@ func (m *pulseMonitor) Captured() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return time.Since(m.received) < 600*time.Millisecond
-}
-
-func (m *pulseMonitor) Waveform() Waveform {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if time.Since(m.received) >= 600*time.Millisecond {
-		return Waveform{}
-	}
-	return m.wave
 }
 
 func (m *pulseMonitor) Bands() []float64 {
@@ -222,9 +212,7 @@ func (w *pcmWriter) Write(p []byte) (int, error) {
 	}
 	w.fft.Push(samples[:count])
 	levels := w.fft.Levels()
-	wave := w.fft.Waveform()
 	w.monitor.mu.Lock()
-	w.monitor.wave = wave
 	copy(w.monitor.levels[:], levels)
 	w.monitor.received = time.Now()
 	w.monitor.mu.Unlock()

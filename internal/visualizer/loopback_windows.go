@@ -50,18 +50,11 @@ func startCapture(_ bool) (Monitor, error) {
 type loopback struct {
 	mu     sync.Mutex
 	levels []float64
-	wave   Waveform
 
 	stop chan struct{}
 	done chan struct{}
 
 	stopOnce sync.Once
-}
-
-func (l *loopback) Waveform() Waveform {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.wave
 }
 
 func (l *loopback) Bands() []float64 {
@@ -142,10 +135,8 @@ func (l *loopback) run(setup chan<- error) {
 				samples = silence
 			}
 			analysis.Push(samples)
-			wave := analysis.Waveform()
 
 			l.mu.Lock()
-			l.wave = wave
 			copy(l.levels, analysis.Levels())
 			l.mu.Unlock()
 		}

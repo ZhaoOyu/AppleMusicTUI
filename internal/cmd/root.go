@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/kuzhienterprises/AppleMusicTUI/internal/config"
-	"github.com/kuzhienterprises/AppleMusicTUI/internal/tui"
 	"github.com/kuzhienterprises/AppleMusicTUI/internal/ui"
 )
 
@@ -24,7 +23,6 @@ var (
 	flagNoDaemon                    bool
 	flagRadio                       bool
 	flagNoSpectrum, flagSpectrumMix bool
-	flagSpectrumStyle               tui.SpectrumStyle
 )
 
 // version is what `am --version` reports. It is a variable rather than a
@@ -123,7 +121,6 @@ sessions fall back to Apple's 30 second preview clips, which play through mpv.`,
 	root.PersistentFlags().BoolVar(&flagNoDaemon, "no-daemon", false, "never keep a player warm between commands")
 	root.PersistentFlags().BoolVar(&flagRadio, "radio", false, "keep playing recommendations when the queue runs out")
 
-	root.PersistentFlags().Var(&flagSpectrumStyle, "spectrum-style", "initial visualizer (bars, wings, mirror, peaks, trace, waterfall, scope or 1-7)")
 	root.PersistentFlags().BoolVar(&flagNoSpectrum, "no-spectrum", false, "disable audio capture and the spectrum")
 	root.PersistentFlags().BoolVar(&flagSpectrumMix, "spectrum-mix", false, "follow the entire audio output on Linux")
 	addChecks(root)
@@ -132,7 +129,6 @@ sessions fall back to Apple's 30 second preview clips, which play through mpv.`,
 		newLogoutCommand(),
 		newStatusCommand(),
 		newDoctorCommand(),
-		newRhythmCommand(),
 		newSearchCommand(),
 		newPlayCommand(),
 		newRecommendCommand(),
