@@ -1,13 +1,14 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestFrameTiming(t *testing.T) {
-	if frameInterval != time.Second/60 || lyricInterval != 100*time.Millisecond || pollInterval != 500*time.Millisecond {
-		t.Fatal("unexpected animation, local lyric or backend interval")
+	if frameInterval != time.Second/60 || pollInterval != 500*time.Millisecond {
+		t.Fatal("unexpected animation or playback polling interval")
 	}
 	for _, elapsed := range []time.Duration{0, 5 * time.Millisecond, frameInterval / 2, 19 * time.Millisecond, 3 * time.Second} {
 		next := frameDelay(elapsed)
@@ -17,15 +18,41 @@ func TestFrameTiming(t *testing.T) {
 	}
 }
 
-func TestLocalLyricClock(t *testing.T) {
+func TestLyricsAdvanceOnlyOnPlaybackPoll(t *testing.T) {
 	m := testModel(80, 24)
 	m.lyrics = testLyrics()
 	m.showLyrics = true
 	m.status.Position = 9.875
+	m.statusAt = time.Now().Add(-300 * time.Millisecond)
+	// A redraw crosses the ten-second boundary on the progress bar only.
+	if got := m.lyricsBody(40, 1)[0]; !strings.Contains(got, "first line") {
+		t.Fatalf("lyrics advanced between polls: %q", got)
+	}
+	if _, cmd := m.Update(spectrumTick(m.spectrumEpoch)); cmd != nil {
+		t.Fatal("spectrum kept ticking under the lyrics panel")
+	}
+	status := m.status
+	status.Position += pollInterval.Seconds()
+	next, _ := m.Update(statusMsg(status))
+	m = next.(playerModel)
+	if got := m.lyricsBody(40, 1)[0]; !strings.Contains(got, "second line") {
+		t.Fatalf("new poll did not advance lyrics: %q", got)
+	}
+	epoch := m.spectrumEpoch
+	next, cmd := m.Update(press("y"))
+	m = next.(playerModel)
+	if cmd == nil || m.showLyrics || m.spectrumEpoch == epoch {
+		t.Fatal("closing lyrics did not restart the spectrum")
+	}
+}
+
+func TestProgressClock(t *testing.T) {
+	m := testModel(80, 24)
+	m.status.Position = 9.875
 	m.statusAt = time.Unix(5, 0)
 	now := m.statusAt.Add(150 * time.Millisecond)
-	if active := m.lyrics.LineAt(m.playheadAt(now)); active != 1 {
-		t.Fatalf("did not advance to next lyric between polls: %d", active)
+	if m.playheadAt(now) != 10025*time.Millisecond {
+		t.Fatal("progress bar no longer advances between polls")
 	}
 	if m.playheadAt(m.statusAt.Add(time.Minute)) != 10375*time.Millisecond {
 		t.Fatal("estimated past the next poll")

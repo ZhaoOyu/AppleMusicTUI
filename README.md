@@ -202,7 +202,7 @@ For offline practice, run `./bin/am rhythm --bpm 120` and press Enter. Choose 60
 
 ## Lyrics
 
-Synced lyrics follow the local playback clock every 100 ms. The player still checks the backend every 500 ms.
+Synced lyrics follow the playback position reported by the player every 500 ms (2 Hz).
 
 Press `y` to open the lyrics panel. The current line follows the playhead and upcoming lines are grey. The player first requests the song's catalogue lyrics from Apple. If Apple has no lyrics or the request fails, the player checks `$XDG_DATA_HOME/am/lyrics` (default `~/.local/share/am/lyrics`) for `Artist - Title.lrc` or `Artist - Title.txt`. Set `AMQ_LYRICS_DIR` to choose a different directory.
 

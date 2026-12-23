@@ -20,11 +20,11 @@ import (
 )
 
 const (
-	animationFPS   = visualizer.FrameRate
-	frameInterval  = time.Second / animationFPS
-	lyricInterval  = time.Second / 10
-	statusInterval = 300 * time.Millisecond
-	pollInterval   = 500 * time.Millisecond
+	animationFPS         = visualizer.FrameRate
+	frameInterval        = time.Second / animationFPS
+	spectrumIdleInterval = 100 * time.Millisecond
+	statusInterval       = 300 * time.Millisecond
+	pollInterval         = 500 * time.Millisecond
 
 	// Frame geometry. contentWidth is the space inside the port, so the
 	// finished frame is contentWidth + 4 (padding) + 2 (border) wide. The
@@ -161,7 +161,7 @@ type (
 	}
 
 	// pulseMsg advances the animation on the status line.
-	pulseMsg struct{ at time.Time }
+	pulseMsg struct{}
 )
 
 // searchState is the add-to-queue panel. It is what makes the player usable on
@@ -235,10 +235,8 @@ type playerModel struct {
 	tint    string
 	palette []lipgloss.Style
 
-	// The status dots keep their original pace even when synced lyrics
-	// need more frequent redraws.
-	pulse     int
-	lastPulse time.Time
+	// The status dots animate independently of playback polling.
+	pulse int
 
 	started            bool
 	showQueue          bool
@@ -274,7 +272,7 @@ func (m playerModel) Init() tea.Cmd {
 	if m.monitor != nil && m.showSpectrum {
 		commands = append(commands, m.nextFrame(spectrumTick(m.spectrumEpoch)))
 	}
-	commands = append(commands, m.pulseTick())
+	commands = append(commands, pulseTick())
 	if command := m.artCommand(); command != nil {
 		commands = append(commands, command)
 	}
@@ -282,17 +280,8 @@ func (m playerModel) Init() tea.Cmd {
 	return tea.Batch(commands...)
 }
 
-// Keep following synced lyrics even when audio capture is disabled. This
-// local timer never queries the playback backend.
-func (m playerModel) pulseTick() tea.Cmd {
-	interval := statusInterval
-	// A running spectrum timer already slows to the lyric interval when
-	// the panel covers it. Only supply that clock here if capture is off.
-	if (!m.showSpectrum || m.monitor == nil) && m.showLyrics && m.lyrics != nil && m.lyrics.Synced && !m.status.Paused && !m.status.Finished &&
-		!m.showHelp && !m.search.open && m.game == nil {
-		interval = lyricInterval
-	}
-	return tea.Every(interval, func(at time.Time) tea.Msg { return pulseMsg{at} })
+func pulseTick() tea.Cmd {
+	return tea.Every(statusInterval, func(time.Time) tea.Msg { return pulseMsg{} })
 }
 
 // refresh polls the engine shortly from now. Polling gives both backends the
@@ -567,8 +556,7 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status = player.Status(msg)
 		m.statusAt = time.Now()
 		if m.status.Position == previous.Position && m.status.Index == previous.Index {
-			// The stream may be buffering. Don't repeatedly advance across
-			// the same lyric boundary while the backend is stalled.
+			// Don't animate the progress bar while the stream is stalled.
 			m.statusAt = time.Time{}
 		}
 		if previous.Index != m.status.Index || m.status.Paused || m.status.Finished ||
@@ -663,10 +651,15 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.game != nil || uint(msg) != m.spectrumEpoch || !m.showSpectrum || m.monitor == nil {
 			return m, nil
 		}
-		if m.showHelp || m.showLyrics || m.search.open || m.status.Paused || m.status.Finished || m.engine == nil {
+		if m.showLyrics {
+			// Closing the lyrics panel restarts the spectrum clock.
+			m.resetSpectrum()
+			return m, nil
+		}
+		if m.showHelp || m.search.open || m.status.Paused || m.status.Finished || m.engine == nil {
 			m.resetSpectrum()
 			epoch := m.spectrumEpoch
-			return m, tea.Every(lyricInterval, func(time.Time) tea.Msg { return spectrumTick(epoch) })
+			return m, tea.Every(spectrumIdleInterval, func(time.Time) tea.Msg { return spectrumTick(epoch) })
 		}
 		return m.Update(bandsMsg(m.monitor.Bands()))
 
@@ -686,11 +679,8 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case pulseMsg:
-		if slot := msg.at.Truncate(statusInterval); m.lastPulse.IsZero() || slot.After(m.lastPulse) {
-			m.pulse++
-			m.lastPulse = slot
-		}
-		return m, m.pulseTick()
+		m.pulse++
+		return m, pulseTick()
 
 	case artMsg:
 		// A cover that arrives late is only useful if it is still the track on
@@ -841,6 +831,10 @@ func (m playerModel) transportKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// opening or closing the words never leaves half a frame behind.
 		clear := tea.ClearScreen
 		if !m.showLyrics {
+			if m.showSpectrum && m.monitor != nil {
+				m.spectrumEpoch++
+				return m, tea.Batch(clear, m.nextFrame(spectrumTick(m.spectrumEpoch)))
+			}
 			return m, clear
 		}
 		if m.lyricist == nil {
@@ -1623,7 +1617,7 @@ func (m playerModel) lyricsBody(width, rows int) []string {
 	// starts at the top, which is where the first line is.
 	active := -1
 	if m.lyrics.Synced {
-		active = m.lyrics.LineAt(m.playheadAt(time.Now()))
+		active = m.lyrics.LineAt(m.playhead())
 	}
 
 	// Wrapping happens before the window is chosen: a line that needs two rows
@@ -1662,14 +1656,16 @@ func (m playerModel) lyricsNote(width int, note string) []string {
 	return []string{helpStyle.Render(centreIn(note, width))}
 }
 
-// Interpolate locally for at most one polling interval. Pauses, seeks
-// and track changes take effect with the next authoritative status.
+// Lyrics follow only the engine position reported every 500 ms. Redraws
+// between polls must not advance the highlighted line.
+func (m playerModel) playhead() time.Duration {
+	return time.Duration(max(0, m.status.Position) * float64(time.Second))
+}
+
+// Only the progress bar interpolates between consecutive polls.
 func (m playerModel) playheadAt(now time.Time) time.Duration {
-	if m.status.Position <= 0 {
-		return 0
-	}
-	pos := time.Duration(m.status.Position * float64(time.Second))
-	if !m.statusAt.IsZero() && !m.status.Paused && !m.status.Finished {
+	pos := m.playhead()
+	if pos > 0 && !m.statusAt.IsZero() && !m.status.Paused && !m.status.Finished {
 		pos += min(pollInterval, max(0, now.Sub(m.statusAt)))
 		if m.status.Duration > 0 {
 			pos = min(pos, time.Duration(m.status.Duration*float64(time.Second)))
