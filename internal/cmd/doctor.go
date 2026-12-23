@@ -15,7 +15,6 @@ import (
 	"github.com/kuzhienterprises/AppleMusicTUI/internal/config"
 	"github.com/kuzhienterprises/AppleMusicTUI/internal/player"
 	"github.com/kuzhienterprises/AppleMusicTUI/internal/ui"
-	"github.com/kuzhienterprises/AppleMusicTUI/internal/visualizer"
 )
 
 type checkResult struct {
@@ -151,20 +150,12 @@ func runChecks(ctx context.Context) []checkResult {
 		})
 	}
 
-	// Spectrum. A failure here is cosmetic, so it never fails the run: the
-	// player falls back to a labelled animation.
-	if monitor, err := visualizer.StartLoopback(); err != nil {
-		results = append(results, checkResult{
-			"spectrum can read the audio output", false,
-			err.Error() + "; the player falls back to a labelled animation", false,
-		})
-	} else {
-		monitor.Close()
-		results = append(results, checkResult{
-			"spectrum can read the audio output", true,
-			"WASAPI loopback on the default output device", false,
-		})
+	// Missing capture is cosmetic and never blocks playback.
+	detail, err := probeSpectrum(ctx)
+	if err != nil {
+		detail = err.Error()
 	}
+	results = append(results, checkResult{"spectrum can read the audio output", err == nil, detail, false})
 
 	return results
 }

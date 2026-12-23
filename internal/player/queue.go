@@ -7,6 +7,7 @@ import "fmt"
 // Track is a single playable item handed to the engine.
 type Track struct {
 	ID         string
+	CatalogID  string
 	Title      string
 	Artist     string
 	Album      string

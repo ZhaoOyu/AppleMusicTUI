@@ -2,6 +2,7 @@ package player
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -199,6 +200,7 @@ func launchBrowser(opts BrowserOptions) (browserLaunch, error) {
 	args = append(args, fmt.Sprintf("https://music.apple.com/%s/browse", storefront))
 
 	cmd := exec.Command(browserPath, args...)
+	markAudioStream(cmd)
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	if err := cmd.Start(); err != nil {
 		return browserLaunch{}, fmt.Errorf("starting the browser: %w", err)
@@ -506,26 +508,14 @@ func (e *BrowserEngine) readPageTimings(ctx context.Context) {
 	e.timings.PageLoad = time.Duration(raw.PageLoad * float64(time.Millisecond))
 }
 
-// queueOutcome reads back whatever queue operation ran last. Every MusicKit
-// queue call is asynchronous, so each one is confirmed by watching what the
-// queue reports rather than by trusting the call itself.
-const queueOutcome = `(() => {
-  const mk = window.MusicKit.getInstance();
-  const state = window.__am || {};
-  return {
-    ok: !!state.ok,
-    error: state.error || '',
-    length: (mk && mk.queue && mk.queue.length) || 0,
-  };
-})()`
+//go:embed session.js
+var startSession string
 
 // errQueueTimeout means Apple accepted a queue change but never applied it.
 var errQueueTimeout = errors.New("the queue did not change in time")
 
-// awaitQueue waits for the queue to reach a given length. Resolving and
-// applying are two different things to MusicKit, and only the second one is
-// visible to the user.
-func (e *BrowserEngine) awaitQueue(ctx context.Context, expected int) error {
+// awaitQueue waits for MusicKit to apply the current queue operation.
+func (e *BrowserEngine) awaitQueue(ctx context.Context) error {
 	deadline := time.Now().Add(queueTimeout)
 	for time.Now().Before(deadline) {
 		if err := ctx.Err(); err != nil {
@@ -533,22 +523,21 @@ func (e *BrowserEngine) awaitQueue(ctx context.Context, expected int) error {
 		}
 
 		var state struct {
-			OK     bool   `json:"ok"`
-			Error  string `json:"error"`
-			Length int    `json:"length"`
+			Ready bool
+			Error string
 		}
 		// A poll can fail on a busy machine — the browser is decoding audio and
 		// loading a page, and one slow reply is not a queue failure. Keep
 		// waiting; the deadline above is what decides, and it ends in a queue
 		// error the interface knows how to report rather than a dead session.
-		if err := e.client.Evaluate(ctx, queueOutcome, &state); err != nil {
+		if err := e.client.Evaluate(ctx, "window.__am.poll()", &state); err != nil {
 			time.Sleep(250 * time.Millisecond)
 			continue
 		}
 		if state.Error != "" {
 			return errors.New(state.Error)
 		}
-		if state.OK && state.Length >= expected {
+		if state.Ready {
 			return nil
 		}
 		time.Sleep(400 * time.Millisecond)
@@ -572,25 +561,11 @@ func (e *BrowserEngine) queue(ctx context.Context) error {
 		return err
 	}
 
-	script := fmt.Sprintf(`(() => {
-  const mk = window.MusicKit.getInstance();
-  window.__am = { ok: false, error: null };
-  mk.setQueue({ songs: %s })
-    .then(() => {
-      window.__am.ok = true;
-      // Start playing the moment the queue lands, rather than waiting for
-      // this process to notice and tell the page to play. The licence
-      // request and the decoder warm-up then overlap with the confirmation
-      // round trip instead of following it.
-      if (%v) { try { mk.play(); } catch (err) {} }
-    })
-    .catch((err) => { window.__am.error = String((err && err.message) || err); });
-  return true;
-})()`, encoded, e.startIndex == 0)
+	script := fmt.Sprintf("%s(%s, %t)", startSession, encoded, e.startIndex == 0)
 	if err := e.client.Evaluate(ctx, script, nil); err != nil {
 		return fmt.Errorf("queueing tracks in the browser: %w", err)
 	}
-	if err := e.awaitQueue(ctx, len(ids)); err != nil {
+	if err := e.awaitQueue(ctx); err != nil {
 		return fmt.Errorf("Apple Music refused the queue: %w", err)
 	}
 	return nil
@@ -617,23 +592,11 @@ func (e *BrowserEngine) Enqueue(ctx context.Context, tracks []Track) error {
 		return err
 	}
 
-	expected := e.trackCount() + len(ids)
-
-	script := fmt.Sprintf(`(() => {
-  const mk = window.MusicKit.getInstance();
-  window.__am = { ok: false, error: null };
-  const append = (typeof mk.playLater === 'function')
-    ? (options) => mk.playLater(options)
-    : (options) => { mk.queue.append(options); return Promise.resolve(); };
-  append({ songs: %s })
-    .then(() => { window.__am.ok = true; })
-    .catch((err) => { window.__am.error = String((err && err.message) || err); });
-  return true;
-})()`, encoded)
+	script := fmt.Sprintf("window.__am.append(%s)", encoded)
 	if err := e.client.Evaluate(ctx, script, nil); err != nil {
 		return fmt.Errorf("adding to the browser queue: %w", err)
 	}
-	if err := e.awaitQueue(ctx, expected); err != nil {
+	if err := e.awaitQueue(ctx); err != nil {
 		return fmt.Errorf("Apple Music refused the addition: %w", err)
 	}
 
@@ -672,21 +635,7 @@ func (e *BrowserEngine) Play(ctx context.Context, index int) error {
 		index = 0
 	}
 
-	script := fmt.Sprintf(`(async () => {
-  const mk = window.MusicKit.getInstance();
-  const target = %d;
-  // MusicKit reports -1 until an item is actually selected.
-  const raw = () => (mk.queue && typeof mk.queue.position === 'number') ? mk.queue.position : 0;
-  const position = () => { const p = raw(); return p < 0 ? 0 : p; };
-  let guard = 0;
-  while (position() < target && guard++ < 300) {
-    mk.skipToNextItem();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  await mk.play();
-  return true;
-})()`, index)
-
+	script := fmt.Sprintf("window.__am.play(%d)", index)
 	for attempt := 0; attempt < 4; attempt++ {
 		if err := e.client.Evaluate(ctx, script, nil); err != nil {
 			return err
@@ -750,22 +699,12 @@ func (e *BrowserEngine) Seek(ctx context.Context, deltaSeconds float64) error {
 
 // Next skips to the following queue item.
 func (e *BrowserEngine) Next(ctx context.Context) error {
-	const script = `(() => {
-  const mk = window.MusicKit.getInstance();
-  if (mk) mk.skipToNextItem();
-  return true;
-})()`
-	return e.client.Evaluate(ctx, script, nil)
+	return e.client.Evaluate(ctx, "window.__am.skip(false)", nil)
 }
 
-// Previous skips back a queue item.
+// Previous restarts the first item when there is no previous item.
 func (e *BrowserEngine) Previous(ctx context.Context) error {
-	const script = `(() => {
-  const mk = window.MusicKit.getInstance();
-  if (mk) mk.skipToPreviousItem();
-  return true;
-})()`
-	return e.client.Evaluate(ctx, script, nil)
+	return e.client.Evaluate(ctx, "window.__am.skip(true)", nil)
 }
 
 // AdjustVolume changes MusicKit's volume by a relative percentage.
@@ -783,26 +722,15 @@ func (e *BrowserEngine) AdjustVolume(ctx context.Context, deltaPercent float64) 
 // Status reads the web player's playback state.
 func (e *BrowserEngine) Status(ctx context.Context) (Status, error) {
 	var raw struct {
-		Index    int     `json:"index"`
-		Position float64 `json:"position"`
-		Duration float64 `json:"duration"`
-		Playing  bool    `json:"playing"`
-		Volume   float64 `json:"volume"`
+		Index     int     `json:"index"`
+		Position  float64 `json:"position"`
+		Duration  float64 `json:"duration"`
+		Playing   bool    `json:"playing"`
+		Volume    float64 `json:"volume"`
+		Switching bool    `json:"switching"`
 	}
 
-	const script = `(() => {
-  const mk = window.MusicKit && window.MusicKit.getInstance();
-  if (!mk) return { index: 0, position: 0, duration: 0, playing: false, volume: 100 };
-  const queue = mk.queue;
-  return {
-    index: (queue && typeof queue.position === 'number') ? queue.position : 0,
-    position: mk.currentPlaybackTime || 0,
-    duration: mk.currentPlaybackDuration || 0,
-    playing: !!mk.isPlaying,
-    volume: Math.round(((typeof mk.volume === 'number') ? mk.volume : 1) * 100),
-  };
-})()`
-
+	const script = "window.__am.status()"
 	if err := e.client.Evaluate(ctx, script, &raw); err != nil {
 		// A browser that has gone away is indistinguishable from a queue
 		// that has run out, as far as the interface is concerned.
@@ -838,7 +766,8 @@ func (e *BrowserEngine) Status(ctx context.Context) (Status, error) {
 		status.PreviewFallback = true
 	}
 
-	if raw.Duration > 0 && raw.Position >= raw.Duration-0.75 && !raw.Playing {
+	// During a skip the clock and duration may refer to different songs.
+	if !raw.Switching && raw.Duration > 0 && raw.Position >= raw.Duration-0.75 && !raw.Playing {
 		status.Finished = true
 	}
 	return status, nil
@@ -859,11 +788,7 @@ func (e *BrowserEngine) Close() error {
 		if !e.ownsBrowser {
 			// Stop the music, but keep the page.
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = e.client.Evaluate(ctx, `(() => {
-  const mk = window.MusicKit && window.MusicKit.getInstance();
-  if (mk && mk.isPlaying) mk.pause();
-  return true;
-})()`, nil)
+			_ = e.client.Evaluate(ctx, "window.__am?.close?.()", nil)
 			cancel()
 			_ = e.client.Close()
 			releaseDaemon()

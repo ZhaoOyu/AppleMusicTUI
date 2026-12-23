@@ -109,7 +109,7 @@ func Parse(data []byte) (*Doc, error) {
 				// Fields collapses the newlines and indentation the format
 				// leaves between words, and the double spaces that some
 				// background vocals arrive with.
-				current.Text = strings.Join(strings.Fields(text.String()), " ")
+				current.Text = cleanText(strings.Join(strings.Fields(text.String()), " "))
 				if spans && lastSpan > current.End {
 					current.End = lastSpan
 				}

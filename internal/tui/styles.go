@@ -21,13 +21,14 @@ var (
 	ghost       = lipgloss.AdaptiveColor{Light: "252", Dark: "236"}
 	placeholder = lipgloss.AdaptiveColor{Light: "253", Dark: "234"}
 
-	titleStyle  = lipgloss.NewStyle().Bold(true).Foreground(titleText)
-	artistStyle = lipgloss.NewStyle().Foreground(muted)
-	albumStyle  = lipgloss.NewStyle().Foreground(faint).Italic(true)
-	headerStyle = lipgloss.NewStyle().Bold(true).Foreground(accent)
-	helpStyle   = lipgloss.NewStyle().Foreground(faint)
-	valueStyle  = lipgloss.NewStyle().Foreground(muted)
-	dimStyle    = lipgloss.NewStyle().Foreground(ghost)
+	upcomingStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#9e9e9e"))
+	titleStyle    = lipgloss.NewStyle().Bold(true).Foreground(titleText)
+	artistStyle   = lipgloss.NewStyle().Foreground(muted)
+	albumStyle    = lipgloss.NewStyle().Foreground(faint).Italic(true)
+	headerStyle   = lipgloss.NewStyle().Bold(true).Foreground(accent)
+	helpStyle     = lipgloss.NewStyle().Foreground(faint)
+	valueStyle    = lipgloss.NewStyle().Foreground(muted)
+	dimStyle      = lipgloss.NewStyle().Foreground(ghost)
 
 	// Keys carry the accent and their descriptions recede, so the footer can
 	// be read as pairs rather than as a wall of text.
@@ -252,4 +253,21 @@ func maxInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// Use a light and a dark shade of the artwork tint. Grey artwork stays
+// neutral, and dark designs remain visible against a dark terminal.
+func coverPalette(cover image.Image, tint string) []lipgloss.Style {
+	bounds := cover.Bounds()
+	var contrast uint32
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r, g, b, _ := cover.At(x, y).RGBA()
+			contrast = max(contrast, max(r, g, b)-min(r, g, b))
+		}
+	}
+	if contrast < 0x1000 {
+		tint = "#90969d"
+	}
+	return buildPalette(lerpHex(tint, "#000000", .12), lerpHex(tint, "#ffffff", .48), paletteSteps)
 }

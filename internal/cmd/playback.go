@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/kuzhienterprises/AppleMusicTUI/internal/apple"
@@ -39,16 +40,35 @@ func searchQueue(session *auth.Session, full bool) tui.Searcher {
 	}
 }
 
-// lyricsQueue is the words lookup the player calls when its lyrics panel is
-// open. Without a session the panel says lyrics are unavailable, which is
-// true: the words come from Apple, not from the track's metadata.
+// Library IDs are valid for playback, but the lyrics endpoint is a catalogue
+// endpoint. Give Apple a bounded head start so a stalled host leaves room for
+// a local file and the two fallback searches.
 func lyricsQueue(session *auth.Session) tui.Lyricist {
-	if session == nil {
-		return nil
-	}
-
 	return func(ctx context.Context, track player.Track) (*lyrics.Doc, error) {
-		return session.Client.Lyrics(ctx, track.ID)
+		appleErr := lyrics.ErrNone
+		id := track.CatalogID
+		if id == "" {
+			id = track.ID
+		}
+		if session != nil && session.Client != nil && id != "" && !strings.HasPrefix(id, "i.") {
+			primary, cancel := context.WithTimeout(ctx, 7*time.Second)
+			doc, err := session.Client.Lyrics(primary, id)
+			cancel()
+			if err == nil && doc != nil && len(doc.Lines) > 0 {
+				return doc, nil
+			}
+			if err != nil {
+				appleErr = err
+			}
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		doc, _, err := lyrics.Fallback(ctx, track.Title, track.Artist, float64(track.DurationMs)/1000)
+		if errors.Is(err, lyrics.ErrNone) {
+			return nil, appleErr
+		}
+		return doc, err
 	}
 }
 
@@ -117,11 +137,13 @@ func playSongs(ctx context.Context, session *auth.Session, songs []apple.Song, o
 			Start: func(ctx context.Context) (player.Engine, error) {
 				return startEngine(ctx, tracks, startIndex, full, true)
 			},
-			Search:    searchQueue(session, full),
-			Lyrics:    lyricsQueue(session),
-			Extend:    extend,
-			Tracks:    tracks,
-			StopAfter: opts.stopAfter,
+			Search:      searchQueue(session, full),
+			Lyrics:      lyricsQueue(session),
+			Extend:      extend,
+			Tracks:      tracks,
+			StopAfter:   opts.stopAfter,
+			NoSpectrum:  flagNoSpectrum,
+			SpectrumMix: flagSpectrumMix,
 		})
 	}
 
@@ -216,6 +238,7 @@ func buildTracks(songs []apple.Song, requirePreview bool) ([]player.Track, map[i
 		indexMap[i] = len(tracks)
 		tracks = append(tracks, player.Track{
 			ID:         id,
+			CatalogID:  song.CatalogID,
 			Title:      song.Name,
 			Artist:     song.Artist,
 			Album:      song.Album,

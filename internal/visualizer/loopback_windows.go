@@ -24,11 +24,11 @@ const (
 	audclntBufferSilent = 0x2
 )
 
-// StartLoopback captures the default output device with WASAPI loopback, so
+// startCapture captures the default output device with WASAPI loopback, so
 // the bars follow the real audio no matter which player produced it.
 //
 // It is only implemented on Windows.
-func StartLoopback() (Monitor, error) {
+func startCapture(_ bool) (Monitor, error) {
 	monitor := &loopback{
 		levels: make([]float64, BandCount),
 		stop:   make(chan struct{}),

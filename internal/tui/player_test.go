@@ -311,7 +311,7 @@ func TestSpectrumAppearsInTheView(t *testing.T) {
 	// At a 100 column window the card is at its cap, so the right column is
 	// maxContentWidth - artColumns - artGap wide.
 	column := maxContentWidth - artColumns - artGap
-	if !strings.Contains(model.View(), strings.Repeat("█", column)) {
+	if !strings.Contains(model.View(), strings.Repeat("█ ", column/2)) {
 		t.Errorf("expected a full-width spectrum row of %d cells inside the card", column)
 	}
 

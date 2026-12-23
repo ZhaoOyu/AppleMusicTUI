@@ -14,7 +14,32 @@ A terminal Apple Music client for searching, browsing playlists, and playback.
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="MIT licence"></a>
 </p>
 
-## Install
+## Local development
+
+This independent version builds on [KuzhiEnterprises/AppleMusicTUI](https://github.com/kuzhienterprises/AppleMusicTUI) v0.3.0 under its [MIT license](LICENSE). Build the local source for these changes. The installers, badges and release links below belong to upstream.
+
+```sh
+go build -o bin/am ./cmd/am
+./bin/am spectrum-demo
+./bin/am spectrum-check
+./bin/am playlists
+```
+
+Linux uses `parec` from `pulseaudio-utils` with PulseAudio or PipeWire's PulseAudio server. The player prefers its own marked stream when `pactl` can find it, then falls back to the output mix. Only output monitors are selected. Use `--spectrum-mix` for the full mix or `--no-spectrum` to disable capture. No audio is saved. The offline demo sends a generated test signal through the same Go analyser. Use `n` and `p` to cycle covers, space to pause, and `q` to exit.
+
+The web player can accept a partially loaded initial queue after MusicKit confirms the request and playback advances. A rejected skip keeps the controls usable. Pressing `p` on the first song of a multi-song queue restarts the song. If the terminal disconnects during normal playback, the page attempts to pause after 12 seconds without a status poll.
+
+### Tests
+
+```sh
+go test ./...
+go vet ./...
+node --test internal/player/session.test.cjs
+```
+
+The standalone JavaScript tests use Node's built-in test runner and a mock player. Node is optional for the Go build.
+
+## Upstream installation
 
 ### The installer
 
@@ -64,7 +89,7 @@ If you use a coding agent that can run shell commands (Claude Code, Codex, Curso
 
 A Chromium browser (Chrome or Edge) is needed for sign-in and full-length playback. Full-length playback drives Apple's own web player over the DevTools protocol in a Chrome or Edge window parked off-screen. Nothing decrypts audio or circumvents DRM. When signed out, playback falls back to Apple's 30-second previews through mpv. An Apple Music subscription is needed for full-length tracks and library access.
 
-The real spectrum is Windows-only: WASAPI loopback captures system audio and an FFT produces the bars. On macOS and Linux, the player reports that the spectrum is unavailable instead of faking it. Go 1.26+ is needed only to build from source.
+The spectrum uses output monitors on Linux and WASAPI loopback on Windows. When capture is unavailable the bars stay silent. Go 1.26+ is needed only to build from source.
 
 `am doctor` checks the local setup:
 
@@ -130,16 +155,17 @@ browser boot: process 3.8s, page target 100ms, MusicKit 5.4s, queue 2.2s, first 
 | `a` | Toggle queue |
 | `/` | Search and add to queue |
 | `y` | Show or hide lyrics |
-| `v` | Toggle spectrum |
+| `v` or `F8` | Toggle spectrum |
+| `[` / `]` | Page through untimed lyrics |
 | `?` | Show keys |
 | `esc` | Close an overlay, then quit |
 | `q` | Quit |
 
 ## Lyrics
 
-`y` shows the words for the track that is playing. They take the place of the metadata column, so the cover stays where it is and the title and credit sit above the words. The line being sung is held near the middle of the panel and the lines around it are dimmed; they move on their own as the track does, and a new track brings its own words without asking.
+Press `y` to open the lyrics panel. The current line follows the playhead and upcoming lines are grey. The player first requests the song's catalogue lyrics from Apple. If Apple has no lyrics or the request fails, the player checks `$XDG_DATA_HOME/am/lyrics` (default `~/.local/share/am/lyrics`) for `Artist - Title.lrc` or `Artist - Title.txt`. Set `AMQ_LYRICS_DIR` to choose a different directory.
 
-The lyrics are Apple's own, timed to the recording, and they come from the catalogue. A track Apple has no lyrics for says so rather than showing an empty panel, and that is the usual answer for instrumentals. Instrumental intros have no line to highlight, so the first line waits at the top until it is sung.
+In the default `auto` mode, if no local file matches, the artist and title are sent to [LRCLIB](https://lrclib.net/) with no Apple credentials. Track length is checked locally. Set `AMQ_LYRICS=local` to disable LRCLIB or `AMQ_LYRICS=apple` to disable both fallbacks. Use `am lyrics-check` to check the Apple hosts or `am lyrics-check "title" "artist" 257` to check the fallback for a recording. Duration in seconds is optional.
 
 ## Recommendations
 
@@ -202,12 +228,12 @@ The key is the only part that costs money, and the default model is the cheapest
 | `am: command not found` after installing | Open a new terminal so the `PATH` change takes effect. |
 | macOS refuses to run `am` | Only archives unzipped through a browser carry the quarantine flag: `xattr -d com.apple.quarantine ~/.local/bin/am`. |
 | Full-length playback falls back to previews | Sign in with `am login`; full-length playback requires an active session. |
-| Spectrum unavailable | Real spectrum capture is supported on Windows only. |
+| Spectrum unavailable | On Linux install pulseaudio-utils, then run `am spectrum-check` while audio is playing. |
 | `am recommend` says there is no OpenAI key | Set `OPENAI_API_KEY`, or run `am config set openaiKey <key>`. |
 
 ## How it works
 
-A Chromium page is started off-screen and never shown; `--headless` skips the window entirely. `am` talks to it over the DevTools protocol, and MusicKit in that page does the catalogue queries and plays full-length tracks through Apple's own player; the terminal is the remote control. A background daemon keeps that page loaded between commands, so the browser is started once rather than once per song. Signed out, previews are played by mpv over an IPC socket, with no browser at all. The spectrum reads the system's audio output through WASAPI loopback on Windows and is reported as unavailable elsewhere.
+A Chromium page is started off-screen and never shown; `--headless` skips the window entirely. `am` talks to it over the DevTools protocol, and MusicKit in that page does the catalogue queries and plays full-length tracks through Apple's own player; the terminal is the remote control. A background daemon keeps that page loaded between commands, so the browser is started once rather than once per song. Signed out, previews are played by mpv over an IPC socket, with no browser at all. The spectrum reads output samples through WASAPI on Windows or PulseAudio-compatible monitors on Linux.
 
 ## Legal
 

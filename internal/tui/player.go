@@ -45,9 +45,7 @@ const (
 	artRows    = 10
 	artGap     = 2
 
-	// spectrumRows is how many text rows the spectrum occupies. Two rows of
-	// eighth blocks give sixteen steps, which reads as music rather than as
-	// noise.
+	// Compact layouts have no cover to align to.
 	spectrumRows = 2
 
 	// Parts of the layout are dropped rather than squashed below these
@@ -117,14 +115,17 @@ type Options struct {
 	// Tracks is the queue to begin with.
 	Tracks []player.Track
 	// StopAfter quits once playback has run this long.
-	StopAfter time.Duration
+	StopAfter               time.Duration
+	NoSpectrum, SpectrumMix bool
 }
 
 type (
-	statusMsg    player.Status
-	statusErrMsg struct{ err error }
-	stopTimerMsg struct{}
-	bandsMsg     []float64
+	statusMsg     player.Status
+	statusErrMsg  struct{ err error }
+	controlErrMsg struct{}
+	spectrumTick  uint
+	stopTimerMsg  struct{}
+	bandsMsg      []float64
 
 	// engineReadyMsg delivers a started engine to the interface.
 	engineReadyMsg struct{ engine player.Engine }
@@ -215,6 +216,8 @@ type playerModel struct {
 	lyrics        *lyrics.Doc
 	lyricsTrack   string
 	lyricsLoading bool
+	lyricPage     int
+	lyricRequest  string
 	lyricsErr     error
 	showLyrics    bool
 
@@ -235,14 +238,16 @@ type playerModel struct {
 	// thing it drives, so nothing has to be unwound when it is not drawn.
 	pulse int
 
-	started      bool
-	showQueue    bool
-	showSpectrum bool
-	showHelp     bool
-	stopAfter    time.Duration
-	width        int
-	height       int
-	err          error
+	started            bool
+	showQueue          bool
+	showSpectrum       bool
+	spectrumEpoch      uint
+	controlNoticeUntil time.Time
+	showHelp           bool
+	stopAfter          time.Duration
+	width              int
+	height             int
+	err                error
 }
 
 func (m playerModel) Init() tea.Cmd {
@@ -261,7 +266,7 @@ func (m playerModel) Init() tea.Cmd {
 		}))
 	}
 	if m.monitor != nil && m.showSpectrum {
-		commands = append(commands, sampleSpectrum(m.monitor))
+		commands = append(commands, sampleSpectrum(m.spectrumEpoch))
 	}
 	commands = append(commands, pulseTick())
 	if command := m.artCommand(); command != nil {
@@ -297,12 +302,9 @@ func refresh(engine player.Engine) tea.Cmd {
 	})
 }
 
-// sampleSpectrum reads the newest frame from the monitor. This is a plain
-// memory read, so it can run far faster than the engine poll above.
-func sampleSpectrum(monitor visualizer.Monitor) tea.Cmd {
-	return tea.Tick(spectrumInterval, func(time.Time) tea.Msg {
-		return bandsMsg(monitor.Bands())
-	})
+// Epochs prevent a rapid off/on toggle from starting two sampling loops.
+func sampleSpectrum(epoch uint) tea.Cmd {
+	return tea.Tick(spectrumInterval, func(time.Time) tea.Msg { return spectrumTick(epoch) })
 }
 
 // control runs an engine action off the update loop. While the engine is still
@@ -319,7 +321,7 @@ func (m playerModel) control(action func(context.Context, player.Engine) error) 
 		defer cancel()
 
 		if err := action(ctx, engine); err != nil {
-			return statusErrMsg{err}
+			return controlErrMsg{}
 		}
 		return nil
 	}
@@ -518,12 +520,27 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.search.err = msg.err
 		return m, nil
 
+	case controlErrMsg:
+		// A rejected transport operation does not mean the player exited.
+		m.controlNoticeUntil = time.Now().Add(2 * time.Second)
+		return m, nil
+
 	case statusErrMsg:
 		m.err = msg.err
 		return m, tea.Quit
 
 	case statusMsg:
 		m.status = player.Status(msg)
+		if id := m.currentTrack().ID; id != m.lyricsTrack {
+			m.lyricsTrack = ""
+			m.lyrics = nil
+			m.lyricPage = 0
+			m.lyricsErr = nil
+		}
+		if m.lyricRequest != m.currentTrack().ID {
+			m.lyricsLoading = false
+			m.lyricRequest = ""
+		}
 		if m.status.Duration > 0 || m.status.Position > 0 || !m.status.Paused {
 			m.started = true
 		}
@@ -539,6 +556,7 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// ago; drop it so the slot empties instead of showing the wrong album.
 		if m.currentTrack().Artwork != m.artURL {
 			m.art = nil
+			m.artURL, m.tint, m.palette = "", "", defaultPalette
 		}
 
 		// The words follow the music. A track that changed while the panel is
@@ -547,6 +565,7 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		commands := []tea.Cmd{refresh(m.engine), m.artCommand()}
 		if m.showLyrics && m.lyricist != nil && !m.lyricsLoading {
 			if track := m.currentTrack(); track.ID != "" && track.ID != m.lyricsTrack {
+				m.lyricRequest = track.ID
 				m.lyricsLoading = true
 				m.lyricsErr = nil
 				commands = append(commands, m.lyricsCommand())
@@ -579,15 +598,27 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.lyricsLoading = false
+		m.lyricRequest = ""
+		m.lyricPage = 0
 		m.lyricsTrack = msg.trackID
 		m.lyricsErr = msg.err
 		m.lyrics = msg.doc
 		return m, nil
 
+	case spectrumTick:
+		if uint(msg) != m.spectrumEpoch || !m.showSpectrum || m.monitor == nil {
+			return m, nil
+		}
+		if m.showHelp || m.showLyrics || m.search.open || m.status.Paused || m.engine == nil {
+			m.bands = nil
+			return m, sampleSpectrum(m.spectrumEpoch)
+		}
+		return m.Update(bandsMsg(m.monitor.Bands()))
+
 	case bandsMsg:
 		m.bands = msg
 		if m.monitor != nil && m.showSpectrum {
-			return m, sampleSpectrum(m.monitor)
+			return m, sampleSpectrum(m.spectrumEpoch)
 		}
 		return m, nil
 
@@ -610,7 +641,7 @@ func (m playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.art = renderArt(msg.img, artColumns, artRows)
 		if tint := artwork.Dominant(msg.img); tint != "" {
 			m.tint = tint
-			m.palette = buildPalette(gradientPink, tint, paletteSteps)
+			m.palette = coverPalette(msg.img, tint)
 		}
 		return m, nil
 
@@ -698,12 +729,26 @@ func (m playerModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		})
 	case "p":
 		return m, m.skip(func(ctx context.Context, engine player.Engine) error {
+			// mpv's forced previous command would end playback at index zero.
+			if m.index() == 0 && m.currentTrack().IsPreview {
+				return engine.Seek(ctx, -m.status.Position)
+			}
 			return engine.Previous(ctx)
 		})
 
 	case "a":
 		m.showQueue = !m.showQueue
 		m.showHelp = false
+
+	case "[", "]":
+		if m.showLyrics && m.lyrics != nil && !m.lyrics.Synced {
+			if msg.String() == "]" {
+				m.lyricPage++
+			} else {
+				m.lyricPage = max(0, m.lyricPage-1)
+			}
+		}
+		return m, nil
 
 	case "y":
 		m.showLyrics = !m.showLyrics
@@ -721,17 +766,19 @@ func (m playerModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		// Opening the panel is also how a failed lookup is retried: the track
 		// has not changed, but the reason for the empty panel may have.
-		if track := m.currentTrack(); track.ID != m.lyricsTrack || m.lyricsErr != nil {
+		if track := m.currentTrack(); track.ID != "" && !m.lyricsLoading && (track.ID != m.lyricsTrack || m.lyricsErr != nil) {
+			m.lyricRequest = track.ID
 			m.lyricsLoading = true
 			m.lyricsErr = nil
 			return m, tea.Batch(clear, m.lyricsCommand())
 		}
 		return m, clear
 
-	case "v":
+	case "v", "f8":
+		m.spectrumEpoch++
 		m.showSpectrum = !m.showSpectrum
 		if m.showSpectrum && m.monitor != nil {
-			return m, sampleSpectrum(m.monitor)
+			return m, sampleSpectrum(m.spectrumEpoch)
 		}
 	}
 	return m, nil
@@ -1190,7 +1237,7 @@ func (m playerModel) bodyColumn(content int, cover bool, rows int) []string {
 	if m.showLyrics {
 		return m.lyricsLines(width, rows)
 	}
-	return m.metaLines(width)
+	return m.metaLines(width, cover && m.hasArt(content))
 }
 
 // bodyRows is the height the body panel is drawn against. The cover's height
@@ -1387,7 +1434,7 @@ func (m playerModel) textWidth(content int, cover bool) int {
 	return content - artColumns - artGap
 }
 
-func (m playerModel) metaLines(width int) []string {
+func (m playerModel) metaLines(width int, cover bool) []string {
 	track := m.currentTrack()
 
 	// Folding the credit is for making it fit, not a house style, so a credit
@@ -1407,8 +1454,16 @@ func (m playerModel) metaLines(width int) []string {
 	}
 
 	if m.spectrumVisible(width) {
-		lines = append(lines, "")
-		lines = append(lines, m.spectrumLines(width)...)
+		if cover {
+			// Keep the metadata at its original vertical position and let bars
+			// use every remaining cell down to the bottom of the artwork.
+			top := (artRows - len(lines) - 1 - spectrumRows) / 2
+			lines = append(make([]string, top), lines...)
+			lines = append(lines, m.spectrumGrid(width, artRows-len(lines), 2)...)
+		} else {
+			lines = append(lines, "")
+			lines = append(lines, m.spectrumLines(width)...)
+		}
 	}
 	return lines
 }
@@ -1487,13 +1542,20 @@ func (m playerModel) lyricsBody(width, rows int) []string {
 				panel = append(panel, m.accentStyle().Bold(true).Render(centreIn(part, width)))
 				continue
 			}
-			panel = append(panel, helpStyle.Render(centreIn(part, width)))
+			style := helpStyle
+			if m.lyrics.Synced && index > active {
+				style = upcomingStyle
+			}
+			panel = append(panel, style.Render(centreIn(part, width)))
 		}
 	}
 
 	// The sung line sits just above the middle, which leaves room for what is
 	// coming and keeps the words steady rather than jumping on every update.
 	top := clampInt(activeRow-(rows-1)/2, 0, maxInt(len(panel)-rows, 0))
+	if !m.lyrics.Synced && len(panel) > rows {
+		top = min(m.lyricPage, (len(panel)-1)/rows) * rows
+	}
 	return panel[top:minInt(top+rows, len(panel))]
 }
 
@@ -1616,37 +1678,38 @@ func (m playerModel) spectrumVisible(width int) bool {
 	return m.showSpectrum && len(m.bands) > 0 && width >= spectrumMinContent
 }
 
-// spectrumLines draws the spectrum over two rows. Each column's level picks a
-// step between 0 and spectrumRows*8, and the bottom row draws the low steps
-// while the row above stacks on top of them.
+// Compact layouts keep the original two-row display.
 func (m playerModel) spectrumLines(width int) []string {
-	if width <= 0 {
+	return m.spectrumGrid(width, spectrumRows, 1)
+}
+
+func (m playerModel) spectrumGrid(width, height, stride int) []string {
+	if width <= 0 || height <= 0 {
 		return nil
 	}
-
-	steps := spectrumRows * len(spectrumBlocks)
-	rows := make([]strings.Builder, spectrumRows)
-
+	rows := make([]strings.Builder, height)
+	steps := height * len(spectrumBlocks)
 	for column := 0; column < width; column++ {
-		level := m.bandAt(column, width)
-		filled := clampInt(int(level*float64(steps)+0.5), 0, steps)
+		filled := 0
+		if column%stride == 0 {
+			level := m.bandAt(column, width)
+			filled = clampInt(int(level*float64(steps)+.5), 0, steps)
+		}
 		style := m.columnStyle(column, width)
-
-		for row := 0; row < spectrumRows; row++ {
-			cell := clampInt(filled-(spectrumRows-1-row)*len(spectrumBlocks), 0, len(spectrumBlocks))
+		for row := range rows {
+			cell := clampInt(filled-(height-1-row)*len(spectrumBlocks), 0, len(spectrumBlocks))
 			if cell == 0 {
-				rows[row].WriteString(" ")
-				continue
+				rows[row].WriteByte(' ')
+			} else {
+				rows[row].WriteString(style.Render(string(spectrumBlocks[cell-1])))
 			}
-			rows[row].WriteString(style.Render(string(spectrumBlocks[cell-1])))
 		}
 	}
-
-	out := make([]string, spectrumRows)
-	for row := range rows {
-		out[row] = rows[row].String()
+	lines := make([]string, height)
+	for i := range rows {
+		lines[i] = rows[i].String()
 	}
-	return out
+	return lines
 }
 
 // columnStyle picks the gradient step for a column. The analyser produces far
@@ -1771,7 +1834,7 @@ var helpHints = [][2]string{
 	{"a", "show or hide the queue"},
 	{"/", "search and add to the queue"},
 	{"y", "show or hide the lyrics"},
-	{"v", "show or hide the spectrum"},
+	{"v / F8", "show or hide the spectrum"},
 	{"esc / q", "close a panel, or quit"},
 }
 
@@ -1827,8 +1890,8 @@ func (m playerModel) noticeLine(content int) string {
 	if m.radioErr != nil {
 		return errorStyle.Render(clip("could not add more tracks: "+m.radioErr.Error(), content))
 	}
-	if m.monitor != nil && !m.monitor.Live() {
-		return helpStyle.Render("spectrum is a stand-in: system audio could not be read")
+	if time.Now().Before(m.controlNoticeUntil) {
+		return helpStyle.Render(clip("Track control unavailable", content))
 	}
 	return ""
 }
@@ -2085,8 +2148,18 @@ func Play(opts Options) error {
 
 	// The spectrum follows the system's output device, so it works for both
 	// engines and reports nothing when nothing is playing.
-	monitor := visualizer.Start()
-	defer monitor.Close()
+	var monitor visualizer.Monitor
+	if !opts.NoSpectrum {
+		if opts.SpectrumMix {
+			monitor = visualizer.StartMixed()
+		} else {
+			monitor = visualizer.Start()
+		}
+		defer monitor.Close()
+		if !monitor.Live() {
+			monitor = nil
+		}
+	}
 
 	// The engine travels back over a buffered channel as well as through the
 	// interface, which is what lets a start that is still in flight be waited
@@ -2104,7 +2177,7 @@ func Play(opts Options) error {
 		monitor:      monitor,
 		bands:        make([]float64, visualizer.BandCount),
 		palette:      defaultPalette,
-		showSpectrum: true,
+		showSpectrum: monitor != nil,
 		// The engine reports the real level on the first poll; until then the
 		// header should not claim the volume is zero.
 		status: player.Status{Volume: 100},

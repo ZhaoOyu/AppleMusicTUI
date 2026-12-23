@@ -7,7 +7,7 @@ import (
 )
 
 // Start has to hand back something usable whatever the machine looks like:
-// a real capture where that is possible, and a stand-in where it is not.
+// a real capture where that is possible, and silence where it is not.
 func TestStartReturnsUsableFrames(t *testing.T) {
 	monitor := Start()
 	defer monitor.Close()

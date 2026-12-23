@@ -113,6 +113,7 @@ func StartMpv(tracks []Track, opts Options) (*Mpv, error) {
 	args = append(args, urlsOf(tracks)...)
 
 	cmd := exec.Command(execPath, args...)
+	markAudioStream(cmd)
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	if err := cmd.Start(); err != nil {
@@ -299,4 +300,11 @@ func yesNo(value bool) string {
 		return "yes"
 	}
 	return "no"
+}
+
+// Keep the stream discoverable even when Chrome belongs to a warm daemon.
+func markAudioStream(cmd *exec.Cmd) {
+	if runtime.GOOS == "linux" {
+		cmd.Env = append(cmd.Environ(), "PULSE_PROP="+os.Getenv("PULSE_PROP")+" amq.player=1")
+	}
 }

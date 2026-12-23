@@ -15,13 +15,14 @@ import (
 )
 
 var (
-	flagVerbose    bool
-	flagPlain      bool
-	flagStorefront string
-	flagEngine     string
-	flagHeadless   bool
-	flagNoDaemon   bool
-	flagRadio      bool
+	flagVerbose                     bool
+	flagPlain                       bool
+	flagStorefront                  string
+	flagEngine                      string
+	flagHeadless                    bool
+	flagNoDaemon                    bool
+	flagRadio                       bool
+	flagNoSpectrum, flagSpectrumMix bool
 )
 
 // version is what `am --version` reports. It is a variable rather than a
@@ -55,7 +56,17 @@ func Execute() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	if err := newRootCommand().ExecuteContext(ctx); err != nil {
+	root := newRootCommand()
+	// The original Linux launcher exposed diagnostics as top-level flags.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "--spectrum-demo", "--lyrics-check", "--spectrum-check":
+			root.SetArgs(append([]string{strings.TrimPrefix(os.Args[1], "--")}, os.Args[2:]...))
+		case "--spectrum-help":
+			root.SetArgs([]string{"--help"})
+		}
+	}
+	if err := root.ExecuteContext(ctx); err != nil {
 		ui.Error("%v", err)
 		return 1
 	}
@@ -110,6 +121,9 @@ sessions fall back to Apple's 30 second preview clips, which play through mpv.`,
 	root.PersistentFlags().BoolVar(&flagNoDaemon, "no-daemon", false, "never keep a player warm between commands")
 	root.PersistentFlags().BoolVar(&flagRadio, "radio", false, "keep playing recommendations when the queue runs out")
 
+	root.PersistentFlags().BoolVar(&flagNoSpectrum, "no-spectrum", false, "disable audio capture and the spectrum")
+	root.PersistentFlags().BoolVar(&flagSpectrumMix, "spectrum-mix", false, "follow the entire audio output on Linux")
+	addChecks(root)
 	root.AddCommand(
 		newLoginCommand(),
 		newLogoutCommand(),
