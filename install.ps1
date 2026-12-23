@@ -8,13 +8,13 @@
     runs am doctor so you can see what the app still needs.
 
     Set AM_INSTALL_BASE_URL to download from a mirror instead of GitHub; with it
-    set, pass -Version explicitly, for example -Version v0.1.1.
+    set, pass -Version explicitly, for example -Version v0.4.0.
 
     No administrator rights are needed, and nothing outside your own profile is
     touched.
 
 .PARAMETER Version
-    Release tag to install, for example v0.1.1. Defaults to the latest release.
+    Release tag to install, for example v0.4.0. Defaults to the latest release.
 
 .PARAMETER InstallDir
     Install directory. Defaults to %LOCALAPPDATA%\Programs\am.
@@ -32,10 +32,10 @@
     Print what would be done and change nothing.
 
 .EXAMPLE
-    irm https://raw.githubusercontent.com/kuzhienterprises/AppleMusicTUI/main/install.ps1 | iex
+    irm https://raw.githubusercontent.com/ZhaoOyu/AppleMusicTUI/main/install.ps1 | iex
 
 .EXAMPLE
-    .\install.ps1 -Version v0.1.1 -WithMpv
+    .\install.ps1 -Version v0.4.0 -WithMpv
 #>
 [CmdletBinding()]
 param(
@@ -49,7 +49,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$repo      = 'kuzhienterprises/AppleMusicTUI'
+$repo      = 'ZhaoOyu/AppleMusicTUI'
 $runAsFile = [bool]($PSCommandPath -and ([IO.Path]::GetFileName($PSCommandPath) -eq 'install.ps1'))
 $pathChanged = $false
 
@@ -131,7 +131,7 @@ function Test-BrowserPresent {
 function Get-ReleaseTag {
     param([string]$Wanted)
     if ($env:AM_INSTALL_BASE_URL -and $Wanted -eq 'latest') {
-        throw 'set -Version when AM_INSTALL_BASE_URL is used, for example -Version v0.1.1'
+        throw 'set -Version when AM_INSTALL_BASE_URL is used, for example -Version v0.4.0'
     }
     if ($Wanted -ne 'latest') {
         if ($Wanted -notlike 'v*') { return "v$Wanted" }
@@ -153,7 +153,7 @@ function Get-ReleaseTag {
         $match = [regex]::Match($content, 'releases/tag/([^"]+)')
         if ($match.Success) { return $match.Groups[1].Value }
     } catch { }
-    throw 'could not find the latest release; pass -Version v0.1.1, or set AM_INSTALL_BASE_URL to a mirror'
+    throw 'could not find the latest release; pass -Version v0.4.0, or set AM_INSTALL_BASE_URL to a mirror'
 }
 
 function Invoke-Download {
@@ -185,7 +185,7 @@ try {
         'AMD64' { $goarch = 'amd64' }
         'ARM64' { $goarch = 'arm64' }
         default {
-            throw "there is no prebuilt binary for $arch. Build from source instead:`n  go install github.com/$repo/cmd/am@latest"
+            throw "there is no prebuilt binary for $arch. See https://github.com/$repo#from-source"
         }
     }
     Ok "Windows $goarch detected"

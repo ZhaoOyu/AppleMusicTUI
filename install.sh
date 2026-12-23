@@ -6,16 +6,15 @@
 # adds that directory to your PATH, and runs am doctor at the end.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/kuzhienterprises/AppleMusicTUI/main/install.sh | sh
-#   sh install.sh --version v0.1.1 --dir /usr/local/bin
+#   curl -fsSL https://raw.githubusercontent.com/ZhaoOyu/AppleMusicTUI/main/install.sh | sh
+#   sh install.sh --version v0.4.0 --dir /usr/local/bin
 #   sh install.sh --uninstall
 #
-# Read it before you pipe it: it is short, and it only ever touches the
-# directory you install into, your shell profile, and a temporary directory.
+# The installer also copies LICENSE and README.md to the user data directory.
 
 set -eu
 
-REPO='kuzhienterprises/AppleMusicTUI'
+REPO='ZhaoOyu/AppleMusicTUI'
 VERSION='latest'
 DIR="${HOME}/.local/bin"
 SHARE="${XDG_DATA_HOME:-$HOME/.local/share}/am"
@@ -33,7 +32,7 @@ usage() {
     cat <<'EOF'
 am installer
 
-  --version TAG      release to install, e.g. v0.1.1 (default: latest)
+  --version TAG      release to install, e.g. v0.4.0 (default: latest)
   --dir PATH         where to put the binary (default: ~/.local/bin)
   --no-modify-path   do not touch your shell profile
   --with-mpv         install mpv with your package manager, if possible
@@ -62,7 +61,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -n "${AM_INSTALL_BASE_URL:-}" ] && [ "$VERSION" = 'latest' ]; then
-    die 'set --version when AM_INSTALL_BASE_URL is used, e.g. --version v0.1.1'
+    die 'set --version when AM_INSTALL_BASE_URL is used, e.g. --version v0.4.0'
 fi
 
 # ---------------------------------------------------------------- platform
@@ -74,16 +73,14 @@ case "$os" in
     Darwin) goos=darwin ;;
     Linux)  goos=linux ;;
     *)
-        die "there is no prebuilt binary for $os; build from source with:
-  go install github.com/${REPO}/cmd/am@latest"
+        die "there is no prebuilt binary for $os; see https://github.com/${REPO}#from-source"
         ;;
 esac
 
 case "$arch" in
     x86_64|amd64)  goarch=amd64 ;;
     arm64|aarch64) goarch=arm64 ;;
-    *) die "there is no prebuilt binary for $arch; build from source with:
-  go install github.com/${REPO}/cmd/am@latest" ;;
+    *) die "there is no prebuilt binary for $arch; see https://github.com/${REPO}#from-source" ;;
 esac
 
 # ---------------------------------------------------------------- fetching
@@ -117,15 +114,16 @@ if [ "$UNINSTALL" -eq 1 ]; then
         warn "there is no am at ${DIR}/am"
     fi
     if [ -d "$SHARE" ]; then
-        rm -rf "$SHARE"
-        ok "removed $SHARE"
+        # Local lyrics also live here. Remove only files we installed.
+        rm -f "$SHARE/LICENSE" "$SHARE/README.md"
+        rmdir "$SHARE" 2>/dev/null || true
     fi
     if [ "$MODIFY_PATH" -eq 1 ]; then
         warn 'any PATH line the installer added to your shell profile is still there'
         warn "remove the line commented '# am: Apple Music terminal client' yourself"
     fi
     printf '\n'
-    ok 'your settings and sign-in were left alone'
+    ok 'your settings, sign-in and local lyrics were left alone'
     printf '  %s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/applemusic-cli"
     printf '\n'
     exit 0
@@ -144,7 +142,7 @@ if [ "$VERSION" = 'latest' ]; then
         tag=$(fetch "https://github.com/${REPO}/releases.atom" 2>/dev/null \
             | grep -o 'releases/tag/[^"]*' | head -n 1 | sed 's|releases/tag/||')
     fi
-    [ -n "$tag" ] || die 'could not find the latest release; pass --version v0.1.1 or set AM_INSTALL_BASE_URL to a mirror'
+    [ -n "$tag" ] || die 'could not find the latest release; pass --version v0.4.0 or set AM_INSTALL_BASE_URL to a mirror'
 else
     tag=$VERSION
     case "$tag" in v*) ;; *) tag="v$tag" ;; esac

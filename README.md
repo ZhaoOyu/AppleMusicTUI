@@ -1,14 +1,14 @@
 # am — Apple Music in your terminal
 
-A terminal Apple Music client for searching, browsing playlists, and playback.
+A terminal Apple Music client for searching, browsing playlists, and playback. This independent fork builds on [KuzhiEnterprises/AppleMusicTUI v0.3.0](https://github.com/kuzhienterprises/AppleMusicTUI/tree/v0.3.0) under the [MIT license](LICENSE).
 
 <p align="center">
   <img src="docs/demo.gif" alt="Searching the catalogue, playing a track, and adding another to the queue without interrupting it" width="880">
 </p>
 
 <p align="center">
-  <a href="https://github.com/kuzhienterprises/AppleMusicTUI/actions/workflows/ci.yml"><img src="https://github.com/kuzhienterprises/AppleMusicTUI/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <a href="https://github.com/kuzhienterprises/AppleMusicTUI/releases"><img src="https://img.shields.io/github/v/release/kuzhienterprises/AppleMusicTUI?sort=semver&color=f0567a" alt="latest release"></a>
+  <a href="https://github.com/ZhaoOyu/AppleMusicTUI/actions/workflows/ci.yml"><img src="https://github.com/ZhaoOyu/AppleMusicTUI/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <a href="https://github.com/ZhaoOyu/AppleMusicTUI/releases"><img src="https://img.shields.io/github/v/release/ZhaoOyu/AppleMusicTUI?sort=semver&color=f0567a" alt="latest release"></a>
   <img src="https://img.shields.io/badge/go-1.26%2B-00ADD8?logo=go&logoColor=white" alt="go 1.26 or newer">
   <img src="https://img.shields.io/badge/platform-windows%20%7C%20macOS%20%7C%20linux-6f6f6f" alt="windows, macOS and linux">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639" alt="MIT licence"></a>
@@ -22,76 +22,58 @@ A terminal Apple Music client for searching, browsing playlists, and playback.
 - **歌单播放**　部分歌曲无法加载时，仍可播放已加载的曲目。切歌失败后也能继续操作。
 - **播放控制**　播放时显示暂停图标 ⏸，暂停时显示播放图标 ▶。意外关闭终端后，播放器会尝试自动暂停。
 
-## Local development
+## 安装与更新
 
-This independent version builds on [KuzhiEnterprises/AppleMusicTUI](https://github.com/kuzhienterprises/AppleMusicTUI) v0.3.0 under its [MIT license](LICENSE). Build the local source for these changes. The installers, badges and release links below belong to upstream.
-
-```sh
-go build -o bin/am ./cmd/am
-./bin/am spectrum-demo
-./bin/am spectrum-check
-./bin/am playlists
-```
-
-Linux uses `parec` from `pulseaudio-utils` with PulseAudio or PipeWire's PulseAudio server. The player prefers its own marked stream when `pactl` can find it, then falls back to the output mix. Only output monitors are selected. Use `--spectrum-mix` for the full mix or `--no-spectrum` to disable capture. No audio is saved. The offline demo sends a generated test signal through the same Go analyser. Use `n` and `p` to cycle covers, space to pause, and `q` to exit.
-
-The web player can accept a partially loaded initial queue after MusicKit confirms the request and playback advances. A rejected skip keeps the controls usable. Pressing `p` on the first song of a multi-song queue restarts the song. If the terminal disconnects during normal playback, the page attempts to pause after 12 seconds without a status poll.
-
-### Tests
+**Linux / macOS**
 
 ```sh
-go test ./...
-go vet ./...
-node --test internal/player/session.test.cjs
+curl -fsSL https://raw.githubusercontent.com/ZhaoOyu/AppleMusicTUI/main/install.sh | sh
 ```
 
-The standalone JavaScript tests use Node's built-in test runner and a mock player. Node is optional for the Go build.
-
-## Upstream installation
-
-### The installer
-
-macOS and Linux:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/kuzhienterprises/AppleMusicTUI/main/install.sh | sh
-```
-
-Windows, in PowerShell:
+**Windows PowerShell**
 
 ```powershell
-irm https://raw.githubusercontent.com/kuzhienterprises/AppleMusicTUI/main/install.ps1 | iex
+Invoke-RestMethod https://raw.githubusercontent.com/ZhaoOyu/AppleMusicTUI/main/install.ps1 | Invoke-Expression
 ```
 
-Both detect your operating system and CPU, download the matching release, verify it against that release's `checksums.txt`, install it to `~/.local/bin` (macOS and Linux) or `%LOCALAPPDATA%\Programs\am` (Windows), add that directory to your `PATH`, and finish by running `am doctor` to report what is still missing. Neither needs administrator rights, and both are short enough to read before you pipe them.
+脚本会自动选择适合你电脑的版本。再次运行即可更新，同一安装目录下的旧版 `am` 会被替换。也可以从 [Releases](https://github.com/ZhaoOyu/AppleMusicTUI/releases/latest) 手动下载。
 
-`-Version v0.1.1` or `--version v0.1.1` pins a release, `--dir` installs elsewhere, and `--uninstall` / `-Uninstall` reverses the install. `-WithMpv` on Windows and `--with-mpv` elsewhere install mpv as well.
-
-### Prebuilt binaries
-
-Or download the latest [release](https://github.com/kuzhienterprises/AppleMusicTUI/releases/latest) yourself: archives are `am_<version>_<os>_<arch>.zip` for Windows and `am_<version>_<os>_<arch>.tar.gz` for macOS and Linux, and every release ships `checksums.txt` so you can verify the archive before extracting it.
-
-### With Go
+首次安装后，重新打开终端，登录 Apple Music 并打开歌单。
 
 ```sh
-go install github.com/kuzhienterprises/AppleMusicTUI/cmd/am@latest
+am --version
+am login
+am playlists
 ```
 
-Ensure `$(go env GOPATH)/bin` is on `PATH` (on Windows, `%USERPROFILE%\go\bin`).
+播放完整歌曲需要 Apple Music 订阅和 Chrome 或 Edge。Ubuntu 用户如需实时频谱，可运行 `sudo apt install pulseaudio-utils`。
+
+### Installer options
+
+The [shell installer](install.sh) and [PowerShell installer](install.ps1) verify each download against `checksums.txt`, add the install directory to your user `PATH` and run `am doctor`. Neither needs administrator rights.
+
+| Option | Linux / macOS | Windows |
+| --- | --- | --- |
+| Default directory | `~/.local/bin` | `%LOCALAPPDATA%\Programs\am` |
+| Specific version | `--version v0.4.0` | `-Version v0.4.0` |
+| Custom directory | `--dir PATH` | `-InstallDir PATH` |
+| Leave PATH unchanged | `--no-modify-path` | `-NoPath` |
+| Also install mpv for previews | `--with-mpv` | `-WithMpv` |
+| Uninstall | `--uninstall` | `-Uninstall` |
 
 ### From source
 
+Build this fork with Go 1.26 or later.
+
 ```sh
-git clone https://github.com/kuzhienterprises/AppleMusicTUI
+git clone https://github.com/ZhaoOyu/AppleMusicTUI.git
 cd AppleMusicTUI
 go build -o bin/am ./cmd/am
 ```
 
 ### Let your agent do it
 
-If you use a coding agent that can run shell commands (Claude Code, Codex, Cursor, ...), paste this in:
-
-> Install `am`, the Apple Music terminal client at https://github.com/kuzhienterprises/AppleMusicTUI. Run the installer that repository ships for my platform: `install.sh` on macOS and Linux, `install.ps1` on Windows. It detects the operating system and CPU, verifies the download against the release's `checksums.txt`, installs `am` and puts it on my `PATH`. If that fails, fall back to `go install github.com/kuzhienterprises/AppleMusicTUI/cmd/am@latest`, or to the archive for my platform from the latest release, verified against `checksums.txt`. Then run `am --version` and `am doctor` and report anything still missing, including a Chromium browser or mpv for previews. Never run `am login` and never handle my Apple credentials — signing in is my job. Ask before installing anything else.
+> Install `am` from https://github.com/ZhaoOyu/AppleMusicTUI using the included installer for my platform. If needed, download the matching archive from this fork's latest release and verify it against `checksums.txt`. Run `am --version` and `am doctor` and report any missing dependencies. Leave sign-in to me and ask before installing anything else.
 
 ## Requirements and playback
 
@@ -252,6 +234,30 @@ A Chromium page is started off-screen and never shown; `--headless` skips the wi
 ## Legal
 
 For personal use; not affiliated with or endorsed by Apple. Full-length playback uses Apple's own web player; nothing here decrypts audio or circumvents DRM. Recommendations send a summary of your listening history to OpenAI, and only when you configure a key for them.
+
+## Local development
+
+After building from source, try the offline demo or check your audio setup.
+
+```sh
+./bin/am spectrum-demo
+./bin/am spectrum-check
+./bin/am playlists
+```
+
+Linux uses `parec` from `pulseaudio-utils` with PulseAudio or PipeWire's PulseAudio server. The player prefers its own marked stream when `pactl` can find it, then falls back to the output mix. Only output monitors are selected. Use `--spectrum-mix` for the full mix or `--no-spectrum` to disable capture. No audio is saved. The offline demo sends a generated test signal through the same Go analyser. Use `n` and `p` to cycle covers, space to pause, and `q` to exit.
+
+The web player can accept a partially loaded initial queue after MusicKit confirms the request and playback advances. A rejected skip keeps the controls usable. Pressing `p` on the first song of a multi-song queue restarts the song. If the terminal disconnects during normal playback, the page attempts to pause after 12 seconds without a status poll.
+
+### Tests
+
+```sh
+go test ./...
+go vet ./...
+node --test internal/player/session.test.cjs
+```
+
+The standalone JavaScript tests use Node's built-in test runner and a mock player. Node is optional for the Go build.
 
 ## License
 

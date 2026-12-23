@@ -8,7 +8,7 @@ all welcome — the interfaces are small on purpose.
 Go 1.26 or newer, and a terminal that can do truecolor. Then:
 
 ```sh
-git clone https://github.com/kuzhienterprises/AppleMusicTUI
+git clone https://github.com/ZhaoOyu/AppleMusicTUI
 cd AppleMusicTUI
 go build ./...
 go test ./...
@@ -123,3 +123,15 @@ it only raises how long the player waits for Apple's page to boot.
 Small and focused beats large and tidy. If a change touches playback, say in the
 description what you heard and on what platform — that is the part CI cannot
 check.
+
+## Publishing a release
+
+To release this fork, add the user-facing notes in `docs/releases/vX.Y.Z.md`
+and update `VERSION` to `vX.Y.Z` in the same change. Merging that change into
+`main` runs the release workflow. It tests the code, tags that commit and runs
+GoReleaser for Linux, macOS and Windows on amd64 and arm64. It will never move
+an existing tag. A pushed version tag also runs the workflow.
+
+If publication is interrupted, re-run the failed release job for the original
+commit. Check that all six archives and `checksums.txt` are available, then
+verify the installer jobs in CI.

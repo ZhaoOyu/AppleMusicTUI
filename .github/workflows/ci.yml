@@ -67,6 +67,22 @@ jobs:
       # The installer is a user facing path of its own, so keep proving that a
       # clean machine can fetch the published release and run it. It installs
       # the latest release, not the commit under test.
+      - name: Wait for the first release or a version bump on main
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(cat VERSION)
+          for attempt in {1..40}; do
+            if gh release view "$tag" --json assets,isDraft --jq 'select(.isDraft == false and (.assets | length) >= 7) | .assets[].name' | grep -qx 'checksums.txt'; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::No published checksums for $tag"
+          exit 1
+
       - name: Install with install.sh
         if: runner.os != 'Windows'
         run: sh install.sh --dir "$RUNNER_TEMP/amtest" --no-modify-path
@@ -111,9 +127,10 @@ jobs:
             Write-Host 'python is not available, skipping the tamper check'
             exit 0
           }
-          $dry = ./install.ps1 -DryRun -NoPath | Out-String
+          $dry = ./install.ps1 -DryRun -NoPath 6>&1 | Out-String
           $tag = [regex]::Match($dry, 'release\s+(\S+)').Groups[1].Value
           $pkg = [regex]::Match($dry, 'asset\s+(\S+)').Groups[1].Value
+          if (-not $tag -or -not $pkg) { throw 'could not read the installer dry run' }
           $mirror = Join-Path $env:RUNNER_TEMP 'tampered'
           New-Item -ItemType Directory -Force $mirror | Out-Null
           Copy-Item "$env:RUNNER_TEMP\amtest\am.exe" (Join-Path $mirror $pkg)
